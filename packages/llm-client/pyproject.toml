@@ -1,0 +1,20 @@
+[project]
+name = "llm-client"
+version = "0.1.0"
+description = "A provider-agnostic client for calling large language models."
+requires-python = ">=3.15"
+dependencies = []
+
+[build-system]
+requires = ["uv_build>=0.12.17,<0.13.0"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "llk_stack.llm_client"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "ruff>=0.17.8",
+    "ty>=1.5.0",
+]
