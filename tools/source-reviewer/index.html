@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>$leaf · Source Reviewer</title>
+  <link rel="icon" href="/icon.svg">
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/review.js"></script>
+</head>
+<body data-version="$version" data-marks="$marks">
+  <svg class="symbols" aria-hidden="true">
+    <symbol id="folder" viewBox="0 0 24 24"><path d="M3 6a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+    <symbol id="file" viewBox="0 0 24 24"><path d="M14 3H5v18h14V8zM14 3v6h5M9 13h6m-6 4h4"/></symbol>
+    <symbol id="up" viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></symbol>
+  </svg>
+  <header>
+    <button id="browse" aria-label="Toggle files"><svg><use href="#folder"/></svg></button>
+    <svg class="logo" viewBox="0 0 24 24"><path d="m8 6-6 6 6 6m8-12 6 6-6 6m-6 2 4-16"/></svg>
+    <strong>Source Reviewer</strong>
+    <span class="root">$root</span>
+    <span class="branch">
+      <svg viewBox="0 0 24 24"><circle cx="6" cy="5" r="2.5"/><circle cx="6" cy="19" r="2.5"/><circle cx="18" cy="5" r="2.5"/><path d="M6 8v8m0-1c0-6 12 0 12-7"/></svg>
+      $branch
+    </span>
+    <span hidden id="notice" role="status"></span>
+  </header>
+  <aside>
+    <label class="search">
+      <svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+      <input type="search" placeholder="Find a file" aria-label="Find a file">
+      <kbd>/</kbd>
+    </label>
+    <div class="filters">
+      <label><input id="only" type="checkbox">Unreviewed only</label>
+      <div class="units" role="group" aria-label="Unreviewed lines">
+        <button id="lines" aria-pressed="true">Lines</button>
+        <button id="percent" aria-label="Percentage" aria-pressed="false">%</button>
+      </div>
+    </div>
+    <nav aria-label="Files" aria-busy="true">$tree</nav>
+    <p hidden id="error" role="status">Couldn’t load line counts. Refresh to try again.</p>
+    <p hidden id="empty">No matching files.</p>
+  </aside>
+  <main>
+    <section>
+      <div class="path"><span>$parent</span><strong>$leaf</strong></div>
+      <span class="total">$total</span>
+      <span $hidden class="count" data-count="$count" data-total="$lines" title="Unread lines from [AI] commits">$count unreviewed</span>
+      <div $hidden class="arrows">
+        <button disabled title="Previous unreviewed section" aria-label="Previous unreviewed section"><svg><use href="#up"/></svg></button>
+        <button disabled title="Next unreviewed section" aria-label="Next unreviewed section"><svg><use href="#up"/></svg></button>
+      </div>
+    </section>
+    <div class="source">$content</div>
+  </main>
+</body>
+</html>
