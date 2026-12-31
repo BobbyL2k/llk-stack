@@ -8,7 +8,7 @@ Can the route expose a newly declared function and still reuse the prior prompt?
 
 Start from the [stable tool test](stable_tool_cache.md) with a fresh label
 and stock function. After generating `READY`, fork and append a price
-definition, then ask for the label and available names. Chat Completions
+definition, then ask for the label and available names. Each transport
 places the new declaration in the request-wide tool array. The question
 contains neither name.
 
@@ -21,4 +21,5 @@ than half cached and both usage samples valid. The cached count must rise
 by at least half the initial prompt size to pass.
 
 A miss with both names visible is evidence about changing the request-wide
-list. [Insertion inside a system message](inline_tool.md) is a separate test.
+list. Compare [system-message insertion](inline_tool.md) for Chat Completions
+or [inline cache reuse](responses/inline_tool_cache.md) for Responses.

@@ -2,13 +2,14 @@
 
 [`assistant_call`](README.md) · [Shared verdict rules](README.md#reading-the-results)
 
-Can a replayed assistant message carry both ordinary text and function arguments?
+Can the model read ordinary text and function arguments from a replayed turn?
 
 ## Method
 
 Append model text with a batch label, an adjacent ToolCall with a different parcel
-code, then a neutral matching ToolResult. The client groups the text and call into one
-assistant message. Ask for the label and argument in that order.
+code, then a neutral matching ToolResult. Chat Completions groups the text and
+call in an assistant message. Responses sends consecutive `message` and
+`function_call` items. Ask for the label and argument in that order.
 
 ## Decision
 

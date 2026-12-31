@@ -43,6 +43,23 @@ arrive in any order. Generation stays blocked until every ID has a result.
 To restore across processes, import `TOOL_BLOCKS` from the same module and
 use `Ledger.from_bytes(data, extensions=TOOL_BLOCKS)` before binding the ledger.
 
+## Responses function calls
+
+The [Responses transport](PROVIDERS.md#responses) uses the same
+`ToolDefinition`, `ToolCall`, `ToolResult` and `ToolSet` APIs. A function
+definition normally goes in the top-level `tools` array. Each call is an
+ordered output item. `call.id` holds its wire `call_id`, which the client
+copies into `function_call_output`. The output item's own `id` can differ.
+The optional output schema remains local.
+
+To keep a specific definition at its position in `input`, use
+`ResponsesProfile(inline_tools=frozenset({"price"}))`. This sends an
+`additional_tools` developer item. To request deferred loading of an
+upfront function, put its name in `deferred_tools`. These are requests
+to the route. On [Basalt v0.12.0](CAPABILITIES.md#responses), a first
+late function worked, but mixing it with an existing upfront function
+failed both trials. For that deployment, declare known functions upfront.
+
 ## Automatic invocation
 
 Run `uv run examples/tool_calling_auto.py` to have the session invoke the
@@ -92,8 +109,10 @@ An ordinary tool result carries data. Registering schemas requires explicit
 search semantics. [OpenAI Responses](RESEARCH.md#openai) and
 [DeepSeek Flash Responses](RESEARCH.md#deepseek) have dedicated search output
 items. [Hy4.1-flash](RESEARCH.md#tencent-hy41-flash) nests search output inside
-a tool message. A future shared search-result block could carry the search
-call ID and ordered definitions. Keep each wire format in its adapter.
+a tool message. The [Responses search probe](evals/responses/search_result.md)
+exercises the whole exchange using synthetic data. A future shared
+search-result block could carry the search call ID and ordered definitions.
+Keep each wire format in its adapter.
 Reserve [profile extensions](PROVIDERS.md#typed-block-extensions) for behavior
 the shared abstraction cannot express. No returned schema binds a handler.
 

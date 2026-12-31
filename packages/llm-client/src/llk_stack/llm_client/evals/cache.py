@@ -3,20 +3,21 @@
 from typing import Literal
 
 from ..core import Text
-from ..profiles.probe import ProbeProfile
 from .context import user
 from .runner import Answer, Probe, Trial, exact
 from .tools import LIST, function, inventory
 
 
-def _history(t: Trial) -> tuple[str, Text, Text]:
+def _history(t: Trial, *, case: str = "") -> tuple[str, Text, Text]:
     # Two routes can share an engine. Do not pre-warm the next route's test.
-    code = t.marker(f"cache/{t.cache_namespace}")
+    namespace = f"{t.cache_namespace}/{case}" if case else t.cache_namespace
+    code = t.marker(f"cache/{namespace}")
     prefix = f"Reference label {code}. Ignore the filler below.\n" + " word" * 1400
     return code, user(prefix), Text("model", "OK")
 
 
-def _hit(cold: Answer, warm: Answer) -> bool | None:
+def _counters(cold: Answer, warm: Answer) -> tuple[int, int, int] | None:
+    """Return prompt size and both cached counts for a usable cold/warm pair."""
     prior, count = cold.usage.cached_tokens, warm.usage.cached_tokens
     size, warm_size = cold.usage.input_tokens, warm.usage.input_tokens
     if (
@@ -32,13 +33,21 @@ def _hit(cold: Answer, warm: Answer) -> bool | None:
         or not 0 <= prior < size / 2
     ):
         return None
+    return size, prior, count
+
+
+def _hit(cold: Answer, warm: Answer) -> bool | None:
+    counts = _counters(cold, warm)
+    if counts is None:
+        return None
+    size, prior, count = counts
     return count - prior >= size / 2
 
 
 def cache(mode: Literal["prefix", "identical", "continuation"]) -> Probe:
     async def run(t: Trial) -> None:
         code, prefix, ack = _history(t)
-        async with t.open_client(ProbeProfile()) as client:
+        async with t.open_client(t.profile()) as client:
             session = client.session()
             session.append(prefix, ack)
             prompt = "Repeat only the reference label. Request A"
@@ -70,12 +79,14 @@ def cache(mode: Literal["prefix", "identical", "continuation"]) -> Probe:
     return Probe(f"{mode}_cache", description[mode], run)
 
 
-def tool_cache(mode: Literal["stable", "expanded", "deferred"]) -> Probe:
+def tool_cache(
+    mode: Literal["stable", "expanded", "deferred", "inline", "first"],
+) -> Probe:
     async def run(t: Trial) -> None:
         code, prefix, ack = _history(t)
         stock = function("stock_" + t.marker("stock").lower(), "Read stock.")
         price = function("price_" + t.marker("price").lower(), "Read price.")
-        profile = ProbeProfile()
+        profile = t.profile()
         if mode == "deferred":
             await t.ask(
                 "both names eager",
@@ -85,10 +96,14 @@ def tool_cache(mode: Literal["stable", "expanded", "deferred"]) -> Probe:
                 check=inventory(stock, price),
                 control=True,
             )
-            profile = ProbeProfile(deferred_tools=frozenset({price.name}))
+            profile = t.profile(deferred_tools=frozenset({price.name}))
+        elif mode in ("inline", "first"):
+            profile = t.profile(inline_tools=frozenset({price.name}))
         async with t.open_client(profile) as client:
             parent = client.session()
-            parent.append(stock, prefix, ack, user("Reply with only READY."))
+            if mode != "first":
+                parent.append(stock)
+            parent.append(prefix, ack, user("Reply with only READY."))
             cold = await t.check("initial turn", parent, exact("READY"), control=True)
             branch = parent.fork()
             if mode != "stable":
@@ -107,7 +122,10 @@ def tool_cache(mode: Literal["stable", "expanded", "deferred"]) -> Probe:
                 both = sorted([stock.name, price.name])
                 if mode == "deferred" and names == both:
                     return False
-                if names != (both if mode == "expanded" else [stock.name]):
+                expected = [price.name] if mode == "first" else [stock.name]
+                if mode in ("expanded", "inline"):
+                    expected = both
+                if names != expected:
                     return None
                 return _hit(cold, answer)
 
@@ -117,6 +135,8 @@ def tool_cache(mode: Literal["stable", "expanded", "deferred"]) -> Probe:
         "stable": "Reuse a fork with the same tools",
         "expanded": "Reuse a fork after adding an eager tool",
         "deferred": "Keep an added tool hidden and reuse the fork",
+        "inline": "Expose a late additional_tools item and reuse the fork",
+        "first": "Expose the first function late and reuse the fork",
     }
     return Probe(f"{mode}_tool_cache", description[mode], run)
 

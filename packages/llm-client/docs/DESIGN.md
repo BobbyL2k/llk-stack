@@ -1,4 +1,4 @@
-# LLM client design · Draft 6
+# LLM client design · Draft 7
 
 **Build a conversation once. Extend it cheaply on the same backend. Export
 it when you need to save, edit, or move it.**
@@ -9,7 +9,7 @@ guide](TOOLS.md) covers manual and automatic invocation. See [tool definitions
 across providers](TOOL_DEFINITIONS.md) for schemas, ordering, and late loading.
 See [example connections](CONNECTIONS.md) for local setup.
 Compare [model and provider capabilities](CAPABILITIES.md) or
-[probe a configured route](evals/README.md).
+probe [Chat Completions](evals/README.md) or [Responses](evals/responses/README.md).
 See the [research appendix](RESEARCH.md) for dated source excerpts.
 
 ## 1. One history, two representations
@@ -166,11 +166,13 @@ definition may force an upfront field to change. Report the affected boundary
 when known. Require explicit opt-in for changes in scope. A reused SDK object says
 nothing about a cache hit on the server.
 
-### First implementation and validation
+### Implementations and validation
 
-Build one SDK adapter and one HTTP adapter. Compare incremental preparation
-against a fresh render of the same ledger after append, fork, trim, and
-rewrite. Verify byte serialization round trips and branch isolation.
+[ChatCompletion](PROVIDERS.md#chatcompletion) groups blocks into messages.
+[Responses](PROVIDERS.md#responses) retains ordered items and can track a
+server-side parent ID. Both use HTTP. Compare incremental preparation with
+a fresh render after append, fork and trim. Verify serialization round trips
+and branch isolation for each adapter.
 
 Benchmark repeated short follow-ups against a fixed long document. Count
 blocks converted and measure preparation time, SDK serialization, bytes sent,

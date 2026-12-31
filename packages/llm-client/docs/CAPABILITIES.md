@@ -54,11 +54,16 @@ For decisions about automatic execution see [tool binding](TOOLS.md).
 
 ### Local Basalt deployments
 
+See [Basalt download priorities](BASALT.md) for the next model experiments
+and a comparison of all thirteen supported model families.
+
 The [Qwen3.8-Flash-Next test](RESEARCH.md#local-qwen-manual-tool-call)
 confirmed a manual tool call and follow-up answer through Bifrost v1.6.6
 on Basalt v0.8.0.
 
 #### Hy4.1-Flash on Basalt v0.12.0
+
+##### Chat Completions
 
 The [client comparison](evals/results/2026-12-31-hy41-flash.md) covers 45 probes
 at temperature zero. The [appendix](RESEARCH.md#hy41-flash-behavioral-probes)
@@ -105,3 +110,59 @@ Tool-turn reasoning recall varied with the prompt and controls. Keep
 reasoning when replaying a call, and carry required application state
 explicitly. See [the matched replay tests](RESEARCH.md#hy41-flash-behavioral-probes)
 for earlier results and the causes of inconclusive verdicts.
+
+##### Responses
+
+The [Responses comparison](evals/results/2026-12-31-hy41-flash-responses.md)
+has 57 probes with two trials per route on 2026-12-31. The
+[appendix](RESEARCH.md#hy41-flash-responses-probes) records the controls,
+token counts and native item shapes. These observations apply to this
+model, transport and serving stack.
+
+| Behavior | Via Bifrost v1.6.6 | Direct Basalt |
+| --- | --- | --- |
+| Supported / unobserved / rejected / inconclusive | 36 / 14 / 1 / 6 | 38 / 11 / 1 / 7 |
+| Read top-level instructions and initial or late system and developer labels | 2/2 each | 2/2 each |
+| Full item replay with `store=false` | 2/2 | 2/2 |
+| Continue using only `previous_response_id` | Rejected twice | Rejected twice |
+| Honor `max_output_tokens` of 1 and 24 | 16 and 24 returned | 1 and 24 returned |
+| Read a hidden key and value in `text.format.schema` | 2/2 | 2/2 |
+| Switch effort and switch reasoning channels | 2/2 each | 2/2 each |
+| Recall prior reasoning with no tools, any tested layout | 0/2 each | 0/2 each |
+| Recall content with `summary: []` and an unused tool | 0/2 | 2/2 |
+| Recall summary with an unused tool | 2/2 | 2/2 |
+| Recall prior reasoning during a tool exchange | Inconclusive | Inconclusive |
+| Read both function names / follow both declaration orders | 2/2 / 0/2 | 2/2 / 0/2 |
+| Call a function with hidden arguments at default effort / `none` | 0/2 / 2/2 | 1/2 / 2/2 |
+| Force a named call, require a call or limit parallel calls | 2/2 each | 2/2 each |
+| Make parallel calls and associate reversed results by ID | 2/2 each | 2/2 each |
+| Hide an upfront function with `defer_loading` | 0/2 | 0/2 |
+| First late function via `additional_tools`, including a result | 2/2 | 2/2 |
+| Same late call alongside a request-wide function | 0/2 | 0/2 |
+| Initiate client search, call a discovered function and use its result | 2/2 | 2/2 |
+| Cache reuse on retry, continuation or stable-tool fork | 2/2 each | 2/2 each |
+| Cache reuse after adding the first late function or loading one by search | 0/2 each | 0/2 each |
+
+Use full replay with this deployment. Client search is promising for
+on-demand discovery. The tested search and first late definition both
+exposed usable functions, yet neither preserved a measurable prefix hit
+on the loading turn. A stable upfront tool list was the reliable option
+for reuse. The [mixed case](evals/responses/inline_tool_cache.md) had high
+cache counts but failed the prerequisite that both names be visible.
+
+###### Prompt placement follow-up
+
+Three [additional probes](evals/results/2026-12-31-hy41-flash-placement.md)
+isolated rendering behavior on the same deployment. Each ran twice per
+route, separately from the 57-probe survey above.
+
+| Measurement | Via Bifrost v1.6.6 | Direct Basalt |
+| --- | --- | --- |
+| Cached tokens with an exactly matching upfront function before search | 1,687 twice | 1,690 and 1,687 |
+| Cached tokens with no function or a changed description | 0 in all trials | 0 in all trials |
+| Added input tokens for description padding, one copy / native search | 256 / 512 | 256 / 512 |
+| Reuse after switching late user and system roles in either direction | All but one token | All but one token |
+
+The [v0.12.0 adapter](RESEARCH.md#basalt-prompt-placement) re-declares
+newly discovered functions and keeps the result text. A later system label
+can remain visible after the engine changes the role to user.

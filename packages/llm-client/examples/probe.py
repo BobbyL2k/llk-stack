@@ -1,4 +1,4 @@
-"""Inspect Chat Completions via LLM client sessions. Run with uv run examples/probe.py."""
+"""Inspect Chat Completions or Responses via LLM client sessions. Run with uv run examples/probe.py."""
 
 import argparse
 import asyncio
@@ -15,7 +15,8 @@ from urllib.parse import quote
 from _connection import connection
 
 from llk_stack.llm_client.backends.chat_completion import ChatCompletion
-from llk_stack.llm_client.evals.chat_completion import PROBES, select
+from llk_stack.llm_client.backends.responses import Responses
+from llk_stack.llm_client.evals import chat_completion, responses
 from llk_stack.llm_client.evals.runner import (
     DEFAULT_MAX_TOKENS,
     Finding,
@@ -23,6 +24,7 @@ from llk_stack.llm_client.evals.runner import (
     evaluate,
 )
 from llk_stack.llm_client.profiles.probe import ProbeProfile
+from llk_stack.llm_client.profiles.probe_responses import ResponsesProbeProfile
 
 
 def progress(finding: Finding) -> None:
@@ -36,6 +38,13 @@ def progress(finding: Finding) -> None:
         if e.thinking_field
     }
     detail = ", ".join(dict.fromkeys(failed)) or ", ".join(sorted(fields))
+    if finding.status == Status.SUPPORTED:
+        if finding.probe == "search_hoist_cache":
+            detail = "only the matching upfront definition reused the search prefix"
+        elif finding.probe == "search_schema_copies":
+            detail = "search matched the two-copy control"
+        elif finding.probe == "late_system_user_cache":
+            detail = "late system and user turns reused each other's prefix"
     passed = len(finding.attempts) - len(failed)
     print(
         f"{finding.probe:32} {finding.status:15} {passed}/{len(finding.attempts)}  {detail}",
@@ -55,11 +64,88 @@ def differences(routes: dict) -> dict[str, dict[str, str]] | None:
     return changed
 
 
+def _tokens(step: dict) -> str:
+    if step.get("prompt_tokens") is None:
+        return "—"
+    cached = step.get("cached_tokens")
+    return f"{cached if cached is not None else '—'}/{step['prompt_tokens']}"
+
+
+def placement_table(routes: dict) -> list[str]:
+    """Include all controls. A single warm count cannot establish placement."""
+    lines = []
+    for row in zip(*(r["findings"] for r in routes.values()), strict=True):
+        name = row[0]["probe"]
+        if name == "late_system_user_cache":
+            labels = ("stable", "changed", "user-system", "system-user")
+            title = "Late role comparison"
+            description = (
+                "Cached/input tokens for each prime → follow-up. The last two cases "
+                "change only the late role, in opposite directions."
+            )
+        elif name == "search_hoist_cache":
+            labels = ("stable", "changed", "absent", "decoy", "match")
+            title = "Search prefix comparison"
+            description = (
+                "Cached/input tokens for each prime → follow-up. Stable and changed calibrate reuse. "
+                "The search trials prime without the function, with an altered description, then with an exact match."
+            )
+        elif name == "search_schema_copies":
+            labels = ("upfront", "result", "both", "search")
+            title = "Search description cost"
+            description = (
+                "Cached/input tokens for short → padded descriptions, with the change in input tokens in parentheses. "
+                "Compare native search with the explicit one-copy and two-copy controls."
+            )
+        else:
+            continue
+        lines.extend(
+            [
+                "",
+                f"## {title}",
+                "",
+                description,
+                "",
+                "| Trial | Case | " + " | ".join(routes) + " |",
+                "| --- " * (len(routes) + 2) + "|",
+            ]
+        )
+        for index, attempts in enumerate(
+            zip(*(f["attempts"] for f in row), strict=True), 1
+        ):
+            by_step = [{e["step"]: e for e in a["evidence"]} for a in attempts]
+            for label in labels:
+                cells = [str(index), label]
+                for steps in by_step:
+                    if name.endswith("_cache"):
+                        a, b = (
+                            steps.get(f"prime {label}", {}),
+                            steps.get(f"reuse {label}", {}),
+                        )
+                    else:
+                        a, b = (
+                            steps.get(f"{label} short", {}),
+                            steps.get(f"{label} padded", {}),
+                        )
+                    cell = f"{_tokens(a)} → {_tokens(b)}"
+                    if (
+                        name == "search_schema_copies"
+                        and a.get("prompt_tokens")
+                        and b.get("prompt_tokens")
+                    ):
+                        cell += f" ({b['prompt_tokens'] - a['prompt_tokens']:+})"
+                    cells.append(cell)
+                lines.append("| " + " | ".join(cells) + " |")
+    return lines
+
+
 def token_table(routes: dict) -> list[str]:
     """Keep measurements alongside verdicts when comparing budgets and cache reuse."""
     rows = []
     for row in zip(*(route["findings"] for route in routes.values()), strict=True):
         name = row[0]["probe"]
+        if name in ("search_hoist_cache", "late_system_user_cache"):
+            continue
         if name not in {"output_limit", "output_budget"} and not name.endswith(
             "_cache"
         ):
@@ -73,15 +159,7 @@ def token_table(routes: dict) -> list[str]:
                 if len(steps) < 2 or steps[-1]["control"]:
                     cells.append("—")
                 elif name.endswith("_cache"):
-                    cells.append(
-                        " → ".join(
-                            f"{x['cached_tokens']}/{x['prompt_tokens']}"
-                            if x["cached_tokens"] is not None
-                            and x["prompt_tokens"] is not None
-                            else "—"
-                            for x in steps[-2:]
-                        )
-                    )
+                    cells.append(" → ".join(_tokens(x) for x in steps[-2:]))
                 else:
                     count = steps[-1]["completion_tokens"]
                     cells.append(str(count) if count is not None else "—")
@@ -115,12 +193,23 @@ def failure_note(attempt: dict) -> str:
 def write_matrix(path: Path, report: dict) -> None:
     docs = Path(__file__).resolve().parents[1] / "docs" / "evals"
     links = quote(os.path.relpath(docs, path.parent))
+    is_responses = report["transport"] == "responses"
+    title = "Responses" if is_responses else "Chat Completions"
+
+    def probe_link(name: str) -> str:
+        subdir = (
+            "responses/"
+            if is_responses and (docs / "responses" / f"{name}.md").is_file()
+            else ""
+        )
+        return f"[`{name}`]({links}/{subdir}{name}.md)"
+
     routes = report["targets"]
     temperature = (
         report["temperature"] if report["temperature"] is not None else "server default"
     )
     lines = [
-        "# Chat Completions capability comparison",
+        f"# {title} capability comparison",
         "",
         (
             f"Started {report['started_at']} · Seed {report['seed']} · "
@@ -169,7 +258,7 @@ def write_matrix(path: Path, report: dict) -> None:
                 ["", "Comparison unavailable because a route failed the baseline."]
             )
         elif changed:
-            names = ", ".join(f"[`{name}`]({links}/{name}.md)" for name in changed)
+            names = ", ".join(probe_link(name) for name in changed)
             lines.extend(["", f"**Different verdicts** · {names}"])
         else:
             lines.extend(["", "All routes returned the same verdicts."])
@@ -185,7 +274,7 @@ def write_matrix(path: Path, report: dict) -> None:
     notes = []
     for row in zip(*(target["findings"] for target in routes.values()), strict=True):
         name = row[0]["probe"]
-        cells = [f"[`{name}`]({links}/{name}.md)"]
+        cells = [probe_link(name)]
         for route, finding in zip(routes, row, strict=True):
             attempts = finding["attempts"]
             failed = [
@@ -200,6 +289,7 @@ def write_matrix(path: Path, report: dict) -> None:
                 )
         lines.append("| " + " | ".join(cells) + " |")
     lines.extend(token_table(routes))
+    lines.extend(placement_table(routes))
     if notes:
         lines.extend(["", "## Checks that did not pass", "", *notes])
     path.write_text("\n".join(lines) + "\n")
@@ -207,10 +297,12 @@ def write_matrix(path: Path, report: dict) -> None:
 
 async def run(args: argparse.Namespace) -> int:
     targets = {name: connection(name) for name in args.env}
-    probes = select(args.only)
+    is_responses = args.transport == "responses"
+    probes = (responses if is_responses else chat_completion).select(args.only)
+    evaluator = responses.evaluate if is_responses else evaluate
     report = {
         "version": 1,
-        "transport": "chat_completion",
+        "transport": args.transport,
         "started_at": datetime.now(UTC).isoformat(),
         "seed": args.seed,
         "repeat": args.repeat,
@@ -223,7 +315,9 @@ async def run(args: argparse.Namespace) -> int:
     for name, settings in targets.items():
         print(f"\n{name} ({settings['MODEL_ID']})", flush=True)
 
-        def open_client(profile: ProbeProfile, settings=settings):
+        def open_client(
+            profile: ProbeProfile | ResponsesProbeProfile, settings=settings
+        ):
             if args.temperature is not None:
                 profile = replace(
                     profile,
@@ -232,6 +326,13 @@ async def run(args: argparse.Namespace) -> int:
                         **profile.request_options,
                     },
                 )
+            if isinstance(profile, ResponsesProbeProfile):
+                return Responses(
+                    base_url=settings["BASE_URL"],
+                    model=settings["MODEL_ID"],
+                    api_key=settings["API_KEY"],
+                    profile=profile,
+                )
             return ChatCompletion(
                 base_url=settings["BASE_URL"],
                 model=settings["MODEL_ID"],
@@ -239,13 +340,13 @@ async def run(args: argparse.Namespace) -> int:
                 profile=profile,
             )
 
-        results = await evaluate(
+        results = await evaluator(
             open_client,
             probes,
             seed=args.seed,
             repeat=args.repeat,
             max_tokens=args.max_tokens,
-            cache_namespace=name,
+            cache_namespace=f"responses/{name}" if is_responses else name,
             progress=progress,
         )
         counts = Counter(r.status for r in results)
@@ -278,6 +379,12 @@ async def run(args: argparse.Namespace) -> int:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
+        "--transport",
+        choices=("chat_completion", "responses"),
+        default="chat_completion",
+        help="Select the HTTP endpoint and matching probe catalog (default %(default)s).",
+    )
+    parser.add_argument(
         "--list",
         action="store_true",
         help="List probes without reading credentials or making requests.",
@@ -291,7 +398,6 @@ def main():
     parser.add_argument(
         "--only",
         nargs="+",
-        choices=[p.name for p in PROBES],
         default=[],
         metavar="PROBE",
         help="Select probes by name. The text baseline always runs.",
@@ -329,8 +435,13 @@ def main():
         help="Save a Markdown matrix linked to the probe documents.",
     )
     args = parser.parse_args()
+    catalog = responses if args.transport == "responses" else chat_completion
+    try:
+        probes = catalog.select(args.only)
+    except ValueError as exc:
+        parser.error(str(exc))
     if args.list:
-        for p in PROBES:
+        for p in probes:
             print(f"{p.name:32} {p.description}")
         return
     if args.repeat < 1 or args.max_tokens < 1:

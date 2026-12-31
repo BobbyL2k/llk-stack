@@ -8,14 +8,18 @@ from hashlib import sha256
 import httpx
 
 from ..backends.chat_completion import ChatCompletion
+from ..backends.responses import Responses, ResponsesResult
 from ..core import Block, Result, Session
 from ..profiles.base import ChatState
 from ..profiles.probe import ProbeProfile, ReportedThinking
+from ..profiles.responses import ResponseBlocks, ResponsesState
 from ..tools import ToolBlocks
 
-type OpenClient = Callable[[ProbeProfile], ChatCompletion[ToolBlocks]]
-type ChatSession = Session[ChatState[ToolBlocks], ToolBlocks]
-type Answer = Result[ToolBlocks]
+type EvalClient = ChatCompletion[ToolBlocks] | Responses
+type EvalSession = (
+    Session[ChatState[ToolBlocks], ToolBlocks] | Session[ResponsesState, ResponseBlocks]
+)
+type Answer = Result[ToolBlocks] | Result[ResponseBlocks]
 type Check = Callable[[Answer], bool | None]
 
 DEFAULT_MAX_TOKENS = 2048
@@ -42,6 +46,7 @@ class Evidence:
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
     cached_tokens: int | None = None
+    reasoning_tokens: int | None = None
 
 
 @dataclass(frozen=True)
@@ -69,6 +74,8 @@ class _Stop(Exception):
 
 
 def thinking_field(answer: Answer) -> str | None:
+    if isinstance(answer, ResponsesResult):
+        return ", ".join(answer.reasoning_fields) or None
     for block in answer.blocks:
         if isinstance(block, ReportedThinking) and block.text.strip():
             return block.field_name
@@ -84,10 +91,11 @@ def _count(value: object) -> int | None:
 
 
 @dataclass
-class Trial:
-    open_client: OpenClient = field(repr=False)
+class Trial[F]:
+    open_client: Callable[[F], EvalClient] = field(repr=False)
     key: str
     max_tokens: int
+    profile: Callable[..., F]
     cache_namespace: str = ""
     evidence: list[Evidence] = field(default_factory=list)
 
@@ -100,11 +108,11 @@ class Trial:
         step: str,
         *blocks: Block | ToolBlocks,
         check: Check,
-        profile: ProbeProfile | None = None,
+        profile: F | None = None,
         control: bool = False,
         text_markers: tuple[str, ...] = (),
     ) -> Answer:
-        async with self.open_client(profile or ProbeProfile()) as client:
+        async with self.open_client(profile or self.profile()) as client:
             session = client.session()
             session.append(*blocks)
             return await self.check(
@@ -114,7 +122,7 @@ class Trial:
     async def check(
         self,
         step: str,
-        session: ChatSession,
+        session: EvalSession,
         check: Check,
         *,
         control: bool = False,
@@ -159,6 +167,7 @@ class Trial:
                 prompt_tokens=_count(answer.usage.input_tokens),
                 completion_tokens=_count(answer.usage.output_tokens),
                 cached_tokens=_count(answer.usage.cached_tokens),
+                reasoning_tokens=_count(answer.usage.reasoning_tokens),
             )
         )
         if not complete:
@@ -185,46 +194,65 @@ class Probe:
     marker_group: str | None = None
 
 
-async def evaluate(
-    open_client: OpenClient,
-    probes: Sequence[Probe],
-    *,
-    seed: int,
-    repeat: int = 1,
-    max_tokens: int = DEFAULT_MAX_TOKENS,
-    cache_namespace: str = "",
-    progress: Callable[[Finding], None] | None = None,
-) -> list[Finding]:
-    """The first probe is the baseline. A broken baseline blocks dependent tests."""
-    if repeat < 1 or max_tokens < 1 or not probes:
-        raise ValueError(
-            "Expected probes, a positive repeat count and a positive token budget"
-        )
-    findings: list[Finding] = []
-    for probe in probes:
-        attempts = []
-        for i in range(repeat):
-            if findings and findings[0].attempts[i].status != Status.SUPPORTED:
-                attempts.append(Attempt(Status.SKIPPED, "baseline failed", ()))
-                continue
-            trial = Trial(
-                open_client,
-                f"{seed}/{probe.marker_group or probe.name}/{i}",
-                max_tokens,
-                cache_namespace,
+@dataclass(frozen=True)
+class Evaluator[F]:
+    """Bind protocol-specific wire settings while sharing trials and scoring."""
+
+    profile: Callable[..., F]
+
+    async def __call__(
+        self,
+        open_client: Callable[[F], EvalClient],
+        probes: Sequence[Probe],
+        *,
+        seed: int,
+        repeat: int = 1,
+        max_tokens: int = DEFAULT_MAX_TOKENS,
+        cache_namespace: str = "",
+        progress: Callable[[Finding], None] | None = None,
+    ) -> list[Finding]:
+        """The first probe is the baseline. A broken baseline blocks dependent tests."""
+        if repeat < 1 or max_tokens < 1 or not probes:
+            raise ValueError(
+                "Expected probes, a positive repeat count and a positive token budget"
             )
-            try:
-                await probe.run(trial)
-                if not trial.evidence:
-                    raise RuntimeError(f"Empty probe {probe.name}")
-                attempt = Attempt(
-                    Status.SUPPORTED, "all checks matched", tuple(trial.evidence)
+        findings: list[Finding] = []
+        for probe in probes:
+            attempts = []
+            for i in range(repeat):
+                if findings and findings[0].attempts[i].status != Status.SUPPORTED:
+                    attempts.append(Attempt(Status.SKIPPED, "baseline failed", ()))
+                    continue
+                trial = Trial(
+                    open_client,
+                    f"{seed}/{probe.marker_group or probe.name}/{i}",
+                    max_tokens,
+                    self.profile,
+                    cache_namespace,
                 )
-            except _Stop as stop:
-                attempt = Attempt(stop.status, stop.detail, tuple(trial.evidence))
-            attempts.append(attempt)
-        finding = Finding(probe.name, tuple(attempts))
-        findings.append(finding)
-        if progress:
-            progress(finding)
-    return findings
+                try:
+                    await probe.run(trial)
+                    if not trial.evidence:
+                        raise RuntimeError(f"Empty probe {probe.name}")
+                    attempt = Attempt(
+                        Status.SUPPORTED, "all checks matched", tuple(trial.evidence)
+                    )
+                except _Stop as stop:
+                    attempt = Attempt(stop.status, stop.detail, tuple(trial.evidence))
+                attempts.append(attempt)
+            finding = Finding(probe.name, tuple(attempts))
+            findings.append(finding)
+            if progress:
+                progress(finding)
+        return findings
+
+
+# Keep the original Chat Completions entry point.
+evaluate = Evaluator(ProbeProfile)
+
+
+def select_probes(catalog: Sequence[Probe], names: Sequence[str]) -> tuple[Probe, ...]:
+    unknown = set(names).difference(p.name for p in catalog)
+    if unknown:
+        raise ValueError(f"Unknown probes: {sorted(unknown)}")
+    return tuple(p for p in catalog if not names or p is catalog[0] or p.name in names)

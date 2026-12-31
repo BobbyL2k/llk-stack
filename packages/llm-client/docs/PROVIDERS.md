@@ -121,6 +121,89 @@ and shares immutable blocks and encoded bytes. Trimming rebuilds the retained
 prefix for histories with tool definitions or grouped messages. Otherwise
 the client discards the suffix directly.
 
+## Responses
+
+The [HTTP client](../src/llk_stack/llm_client/backends/responses.py) posts
+to `/v1/responses` using a server root or a base URL ending in `/v1`.
+The [two-turn example](../examples/local_responses.py) runs on both
+[Basalt routes](CAPABILITIES.md#responses). No provider SDK is required.
+
+```python
+from llk_stack.llm_client.backends.responses import Responses
+from llk_stack.llm_client.core import Text
+from llk_stack.llm_client.profiles.responses import ResponsesProfile
+
+
+async def ask(url: str, model: str, key: str, question: str) -> str:
+    profile = ResponsesProfile(request_options={"reasoning": {"effort": "none"}})
+    async with Responses(
+        base_url=url, model=model, api_key=key, profile=profile
+    ) as client:
+        session = client.session()
+        session.append(Text("user", question))
+        return (await session.generate(max_output_tokens=512)).text
+```
+
+The example sets a Basalt reasoning option. Omit `profile` for the route's
+defaults. The [profile](../src/llk_stack/llm_client/profiles/responses.py)
+also accepts request options such as `temperature`, `text.format` and
+`tool_choice`. Options are client settings. Append `Instruction` blocks
+for instructions that should travel with the exported history.
+
+### Continuation and replay
+
+- **Full replay is the default.** Each append encodes only the new items.
+  The client sends `store=false`, the full input and request-wide tools.
+  It retains generated items in order, including their IDs and metadata.
+  A fork shares immutable bytes. Trimming retains only the prefix and
+  recalculates outstanding calls.
+- **Stored continuation is opt-in.** On a server with response storage,
+  `ResponsesProfile(use_previous_response_id=True)` requests `store=true`.
+  After the first answer, the client sends the parent ID and new items.
+  Each fork advances independently. Trim or export and restore to start
+  fresh from retained blocks. A missing or rejected ID fails the request.
+  [Basalt v0.12.0](RESEARCH.md#basalt-responses-interface) rejected ID-only
+  continuation on both routes.
+- **Output stays ordered.** Assistant messages, reasoning and
+  [function calls](TOOLS.md#responses-function-calls) can interleave.
+  `result.text` contains visible text only. Inspect `finish_reason` before
+  using a partial answer. A token limit maps to `length`, a refusal to
+  `content_filter`. Malformed or truncated calls cannot reach handlers.
+
+### What survives export
+
+Plain `reasoning.content` becomes a shared `Thinking` block. A summary,
+encrypted payload or mixed reasoning item uses the Responses-specific
+`ReasoningItem`. Treat both as sensitive, including serialized ledgers.
+Basalt can put raw thinking in the summary channel. The optional
+`omit_empty_reasoning_summary=True` removes `summary: []` only alongside
+populated, unencrypted content on replay. See the
+[matched field tests](RESEARCH.md#hy41-flash-responses-probes).
+
+```python
+from llk_stack.llm_client.core import Ledger
+from llk_stack.llm_client.profiles.responses import ReasoningItem
+from llk_stack.llm_client.tools import TOOL_BLOCKS
+
+history = Ledger.from_bytes(data, extensions=(*TOOL_BLOCKS, ReasoningItem))
+restored = client.session(history.for_target(client.block_set))
+```
+
+Export preserves the conversation, including call IDs. Native message
+annotations, response cursors and transport settings stay with the live
+session. Configure the same tool placement on restoration when needed.
+
+This initial transport supports non-streaming text and function calls.
+It rejects unrecognized output items before updating the session. Native
+client tool search is experimental in the
+[Responses probes](evals/responses/README.md). Hosted tools, media,
+background execution and streaming are outside this implementation.
+
+On Basalt v0.12.0 with Hy4.1, search can change the initial tool list
+and add a second copy of the definition in the result. Keep the original
+ledger order even when a route changes the rendered prefix. See the
+[placement comparison](evals/results/2026-12-31-hy41-flash-placement.md).
+
 ## Typed block extensions
 
 A profile can declare `ChatProfile[MyHint]` or a union such as
@@ -164,7 +247,7 @@ drops or rewrites blocks. A live session can change after a boolean check.
 
 ## Other integration options
 
-The following SDKs illustrate possible adapters. Neither is implemented yet.
+The current transports use HTTP. SDK adapters could also retain native state.
 
 - [Google Gen AI](https://googleapis.github.io/python-genai/) can group
   several parts into one content object.

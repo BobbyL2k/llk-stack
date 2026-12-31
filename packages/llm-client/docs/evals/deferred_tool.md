@@ -7,8 +7,9 @@ Can a caller hide one definition without losing the entire tool list?
 ## Method
 
 Ask for the current inventory in three fresh sessions. Send A alone, A and B eagerly,
-then both with `defer_loading=true` only inside B's function. The generated names are
-absent from the question.
+then both with `defer_loading=true` only on B. Chat Completions nests this in
+`function`. Responses places it directly on the declaration. The question
+contains neither generated name.
 
 ## Decision
 

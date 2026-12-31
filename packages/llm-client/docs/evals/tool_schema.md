@@ -22,5 +22,6 @@ strict server-side validation of arbitrary input.
 
 [Schema visibility](tool_schema_visibility.md) sends the same declaration in
 a separate session. [The no_think variant](tool_schema_no_think.md) sends
-the same call request with a different reasoning setting. Compare all three
+the same Chat Completions request with a different reasoning setting.
+Responses uses [reasoning.effort none](responses/tool_schema_none.md). Compare all three
 results to distinguish reading the schema from producing a usable structured call.

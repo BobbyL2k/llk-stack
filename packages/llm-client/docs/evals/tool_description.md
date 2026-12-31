@@ -7,7 +7,8 @@ Does the model receive information specific to the description field?
 ## Method
 
 Declare a lookup function with a generated service label only in
-`function.description`. Ask for the service label without calling the tool.
+`tools[].function.description` on Chat Completions or `tools[].description`
+on Responses. Ask for the service label without calling the tool.
 
 ## Decision
 

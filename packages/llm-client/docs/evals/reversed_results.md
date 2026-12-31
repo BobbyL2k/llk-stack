@@ -6,7 +6,8 @@ Can the model associate results with the right calls when the arrival order chan
 
 ## Method
 
-Submit synthetic red and blue lookups in one assistant message. Each result contains
+Submit synthetic red and blue lookups in one assistant turn. Responses uses
+two `function_call` items and links each output by `call_id`. Each result contains
 only its own opaque value. First verify red-then-blue delivery. Repeat with fresh
 values and blue delivered first, preserving the call IDs.
 

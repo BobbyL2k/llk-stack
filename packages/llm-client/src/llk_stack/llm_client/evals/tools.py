@@ -3,7 +3,7 @@
 import json
 
 from ..core import Text
-from ..profiles.probe import ProbeProfile, SearchOutput
+from ..profiles.probe import SearchOutput
 from ..tools import ToolCall, ToolDefinition, ToolResult
 from .context import user
 from .runner import Answer, Check, Probe, Trial, exact, thinking_field
@@ -138,7 +138,7 @@ def schema(*, no_think: bool) -> Probe:
             "call with schema-only arguments",
             f,
             CALL,
-            profile=ProbeProfile(
+            profile=t.profile(
                 request_options={"reasoning_effort": "no_think"} if no_think else {}
             ),
             check=lambda r: expected(r) and (not no_think or thinking_field(r) is None),
@@ -155,11 +155,17 @@ def schema(*, no_think: bool) -> Probe:
     )
 
 
-async def round_trip(t: Trial) -> None:
+async def round_trip(t: Trial, *, late: bool = False) -> None:
     f = function("lookup_" + t.marker("name").lower(), "Retrieve the shipment code.")
     code = t.marker()
-    async with t.open_client(ProbeProfile()) as client:
+    profile = t.profile(inline_tools=frozenset({f.name})) if late else t.profile()
+    async with t.open_client(profile) as client:
         session = client.session()
+        if late:
+            session.append(user("Begin a shipment lookup. Reply only READY."))
+            await t.check(
+                "start without functions", session, exact("READY"), control=True
+            )
         session.append(
             f,
             user(
@@ -251,7 +257,7 @@ def choice(none: bool) -> Probe:
         await t.ask(
             "disable calls" if none else "force backup",
             *blocks,
-            profile=ProbeProfile(request_options={"tool_choice": value}),
+            profile=t.profile(request_options={"tool_choice": value}),
             check=exact(fallback) if none else calls({b.name: {}}),
         )
 
@@ -274,7 +280,7 @@ async def deferred(t: Trial) -> None:
         b,
         LIST,
         check=exact(a.name),
-        profile=ProbeProfile(deferred_tools=frozenset({b.name})),
+        profile=t.profile(deferred_tools=frozenset({b.name})),
     )
 
 
@@ -283,14 +289,14 @@ async def inline(t: Trial) -> None:
     blocks = (user("Begin a parcel lookup."), Text("model", "Ready."), f, CALL)
     await t.ask("request-wide declaration", *blocks, check=parcel_call(t), control=True)
     await t.ask(
-        "call late system tool",
+        "call late definition",
         *blocks,
-        profile=ProbeProfile(inline_tools=frozenset({f.name})),
+        profile=t.profile(inline_tools=frozenset({f.name})),
         check=parcel_call(t),
     )
 
 
-def search(invoke: bool) -> Probe:
+def search(invoke: bool, *, responses: bool = False) -> Probe:
     async def run(t: Trial) -> None:
         f = parcel(t)
         history = (
@@ -298,7 +304,7 @@ def search(invoke: bool) -> Probe:
             user("Search for the parcel lookup function."),
             ToolCall("call_find", "search_tools", {}),
         )
-        content = json.dumps([ProbeProfile().upfront_tool(f)])
+        content = json.dumps([t.profile().upfront_tool(f)])
         if invoke:
             await t.ask(
                 "upfront parcel call",
@@ -337,6 +343,7 @@ def search(invoke: bool) -> Probe:
             *history,
             SearchOutput("call_find", content),
             query,
+            profile=t.profile(client_search=True) if responses else None,
             check=expected,
         )
 

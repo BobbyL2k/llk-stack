@@ -14,6 +14,18 @@
       }
     },
     {
+      "name": "Debug llm-client local_responses.py",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/examples/local_responses.py",
+      "cwd": "${workspaceFolder}",
+      "python": "${workspaceFolder}/.venv/bin/python",
+      "console": "integratedTerminal",
+      "env": {
+        "LLM_ENV": "${input:llmEnv}"
+      }
+    },
+    {
       "name": "Debug llm-client tool_calling.py",
       "type": "debugpy",
       "request": "launch",
@@ -54,6 +66,7 @@
       "type": "debugpy",
       "request": "launch",
       "program": "${workspaceFolder}/examples/probe.py",
+      "args": ["--transport", "${input:llmTransport}"],
       "cwd": "${workspaceFolder}",
       "python": "${workspaceFolder}/.venv/bin/python",
       "console": "integratedTerminal",
@@ -63,6 +76,13 @@
     }
   ],
   "inputs": [
+    {
+      "id": "llmTransport",
+      "type": "pickString",
+      "description": "Which API should the probes use?",
+      "options": ["chat_completion", "responses"],
+      "default": "chat_completion"
+    },
     {
       "id": "llmEnv",
       "type": "promptString",

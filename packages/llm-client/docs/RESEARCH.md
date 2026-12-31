@@ -254,9 +254,70 @@ The SDK distinguishes display text from the full result.
 
 **O7 · [Conversation state](https://developers.openai.com/api/docs/guides/conversation-state) · Retrieved 2026-12-31**
 
-An adapter could keep a continuation identifier in native state.
+The optional ID mode keeps a continuation identifier in native state.
+The [control](evals/responses/previous_response_id.md) tests the follow-up
+without replaying earlier input.
 
 > Another way to manage conversation state is to share context across generated responses with the `previous_response_id` parameter.
+
+**O8 · [Reasoning items](https://developers.openai.com/api/docs/guides/reasoning) · Retrieved 2026-12-31**
+
+> Reasoning items in the `output` array will include an `encrypted_content` property
+
+The [Responses profile](PROVIDERS.md#what-survives-export) keeps opaque
+reasoning distinct from plain thinking text. Encryption support in the
+client was tested with synthetic items. This establishes no claim about
+encrypted reasoning on Basalt.
+
+**O9 · [Function calling](https://developers.openai.com/api/docs/guides/function-calling) · Retrieved 2026-12-31**
+
+```text
+"type": "function_call_output",
+"call_id": item.call_id,
+```
+
+The call ID connects the result to the request. A function item also has
+its own identity. The transport retains that identity in live session state.
+
+**O10 · [Structured outputs](https://developers.openai.com/api/docs/guides/structured-outputs) · Retrieved 2026-12-31**
+
+> Set `text.format.type` to `"json_schema"`.
+
+The [schema probe](evals/responses/response_schema.md) puts both unknown
+values in this field's schema and scores the entire visible object.
+
+**O11 · [Client search and added tools](https://developers.openai.com/api/docs/guides/tools-tool-search) · Retrieved 2026-12-31**
+
+Separate excerpts from the search and direct-insertion examples follow.
+
+```text
+"type": "tool_search_call",
+"execution": "client",
+```
+
+```text
+"type": "additional_tools",
+"role": "developer",
+```
+
+The tests exercise these distinct paths. See O1, O1a and the
+[measured results](#hy41-flash-responses-probes) for differences between
+a reference interface and a deployed route.
+
+## Open Responses
+
+**R1 · [API reference](https://www.openresponses.org/reference) · Retrieved 2026-12-31**
+
+> POST`/v1/responses`
+
+**R2 · [Item lifecycle](https://www.openresponses.org/specification) · Retrieved 2026-12-31**
+
+> In Open Responses, all items have a lifecycle.
+
+The [transport](../src/llk_stack/llm_client/backends/responses.py) checks
+response and item completion before exposing calls to application handlers.
+The [offline tests](../tests/test_responses.py) cover incomplete calls,
+mixed output order, rejected replies and forked response IDs.
 
 ## Google
 
@@ -733,3 +794,387 @@ both routes. H5 and H9 also saw recall under explicit `high`. These small
 samples demonstrate that replay can work. They do not establish that one
 input spelling is always retained or discarded. The field name observed
 on model output is a separate property.
+
+### Basalt Responses interface
+
+**H20 · Basalt v0.12.0, direct `GET /openapi.json` · Retrieved 2026-12-31**
+
+Read `components.schemas.ResponsesRequest.properties` on the
+[direct connection](CONNECTIONS.md). These are separate verbatim excerpts
+from the descriptions of `previous_response_id`, `store` and
+`reasoning.properties.summary`, respectively.
+
+> refused: the server is stateless, send the whole conversation
+
+> the server keeps nothing: a `store: true` is answered and not retrievable
+
+> the raw thinking whatever the level
+
+Use the [full input replay path](PROVIDERS.md#continuation-and-replay).
+Neither a successful create request nor a returned ID establishes that
+the server can recover a parent. Treat both reasoning channels as
+sensitive. A field called `summary` does not imply redaction.
+
+The published `ResponsesInputItem` alternatives included messages,
+reasoning, calls and call outputs. The advertised tool types were
+`function` and `custom`. The schema did not enumerate the additional-tool
+and client-search items exercised below. The deployed behavior warrants
+separate checks for those inputs.
+
+**H21 · [Native client smoke test](../examples/local_responses.py) and HTTP item inspection · Tested 2026-12-31**
+
+The two-turn example printed `READY` then `CEDAR740` through Bifrost
+v1.6.6 and direct Basalt. Both returned reasoning followed by a message
+containing `output_text`. A separate test disabled reasoning, received a
+`function_call` with both `id` and `call_id`, and recovered a code returned
+using the latter in a `function_call_output`. Two verbatim lines from
+the sanitized direct client trace follow. The boolean records exact
+visible-code recall. The following integer counts calls.
+
+```text
+decoded tool_calls False 1 Usage(input_tokens=193, output_tokens=9, cached_tokens=0, reasoning_tokens=0)
+replay stop True Usage(input_tokens=222, output_tokens=4, cached_tokens=201, reasoning_tokens=0)
+```
+
+Both routes returned `input_tokens` and `output_tokens` with nested cached
+and reasoning counts. The published `Usage` type also motivated decoding
+`prompt_tokens` and `completion_tokens`. A one-token direct response had
+status `incomplete` and reason `max_output_tokens`, even though the local
+`ResponseObject.status` enum omitted that status.
+
+### Hy4.1-Flash Responses probes
+
+**H22 · [Responses comparison](evals/results/2026-12-31-hy41-flash-responses.md) · Tested 2026-12-31**
+
+The 57 probes used seed 375210, temperature 0, a 2,048-token default
+budget and two trials per route. The 47-probe core run began at 13:04 UTC.
+Four focused batches starting at 13:09, 13:12, 13:15 and 13:17 UTC added
+three content-only variants, two late tool tests, two mixed-placement
+checks and three native search tests. Each batch repeated its text
+baseline. The report contains 223 and 220 scored request observations
+respectively, including controls and excluding duplicate baselines.
+
+The isolated ID test passed full replay before attempting the stored
+follow-up. Both routes rejected the ID-only request on both trials. A
+one-token limit produced 16 output tokens via the gateway and one on the
+direct route. A 24-token limit yielded 24 tokens on both. Verbatim lines
+from the CLI follow.
+
+```text
+item_replay                      supported       2/2  reasoning.content
+previous_response_id             rejected        0/2  recall via previous_response_id (HTTP 400)
+```
+
+```text
+output_limit                     default=not_observed  direct=supported
+replay_declared_content          default=not_observed  direct=supported
+tool_schema                      default=not_observed  direct=inconclusive
+```
+
+**H23 · [Reasoning channels](evals/responses/reasoning_summary.md) and [matched replay](evals/responses/replay_declared_content.md) · Tested 2026-12-31**
+
+Both routes returned correct products while changing from
+`reasoning.content` to `reasoning.summary` when requested. With no
+functions, none of the three layouts recovered a synthetic previous code.
+With an unused function, direct Basalt recovered content alongside an
+empty summary twice. The gateway missed twice. Both recovered a populated
+summary twice. In the gateway content trials the target used 217 input
+tokens, the same count as the negative control. The corresponding direct
+targets used 235 and 234.
+
+A separate field-isolation check compared the same synthetic code under
+four layouts. The following are verbatim trace lines for the declared,
+unused function. The last three numbers are input, cached and output
+tokens. The displayed code is a synthetic test fixture.
+
+```text
+default declared standard stop UNKNOWN 217 0 1080
+default declared content-only stop A8C5EF9632 235 0 665
+default declared summary stop A8C5EF9632 235 234 1545
+default declared both stop A8C5EF9632 235 234 1286
+direct declared standard stop A8C5EF9632 235 234 952
+direct declared content-only stop A8C5EF9632 235 234 1137
+direct declared summary stop A8C5EF9632 235 234 892
+direct declared both stop A8C5EF9632 235 234 1106
+```
+
+In the last layout only the summary contained a different synthetic code.
+Both routes returned the content code. In the repeated
+[content-only probe](evals/responses/replay_declared_content_only.md),
+one gateway target missed and both direct positive controls failed.
+Removing an empty summary is therefore an opt-in experiment. Tool-turn
+recall was also inconclusive. Keep required application state explicit.
+
+**H24 · [Function schema](evals/tool_schema.md), [choice](evals/tool_choice_none.md) and [late placement](evals/responses/additional_tools_mixed.md) · Tested 2026-12-31**
+
+Both routes read the hidden schema key and value twice. At default effort
+the gateway returned all markers as text without a structured call twice.
+Direct Basalt did so once. With `reasoning.effort=none` all four calls
+matched. With `tool_choice=none` every response had zero calls, but one
+per route missed its exact fallback. Required and named choice, parallel
+call limiting and reversed results all passed.
+
+An `additional_tools` item carrying the first function worked, including
+a three-turn call and result. Adding an unrelated upfront function changed
+the result. Both controls passed and neither route emitted the requested
+parcel call. Here are verbatim CLI lines from the mixed batch.
+
+```text
+first_tool_cache                 not_observed    0/2  expected tool visibility and prefix reuse
+additional_tools_mixed           not_observed    0/2  late function alongside upfront function
+```
+
+With the first late tool visible, the four follow-ups reported zero
+cached tokens. With an upfront stock function already present, the fork
+showed high reuse, but failed to return both names. In a separate fork
+with stock upfront and price added late, both routes listed only stock,
+and both called stock when asked for price. The probes cannot establish
+the server's internal rendering order.
+
+**H25 · [Native search](evals/responses/search_result.md) and [search cache](evals/responses/search_cache.md) · Tested 2026-12-31**
+
+The client supplied only a search declaration. Both routes returned a
+native `tool_search_call` with the correct opaque goal. The harness used
+the actual call ID to supply a `tool_search_output` containing a new
+function. The next call matched the hidden name, required key and value.
+Returning a fresh code under that second ID yielded the exact final answer.
+The earlier [Chat Completions test](#hy41-flash-behavioral-probes) used a
+different representation and failed the discovery task.
+
+```text
+search_cache                     not_observed    0/2  call the newly discovered function
+search_initiate                  supported       2/2  reasoning.content
+search_result                    supported       2/2  reasoning.content
+```
+
+The long-prefix test also generated the correct discovered call in all
+four trials. Its cache requirement failed. The two Bifrost follow-ups
+reported 0 of 1,867 and 0 of 1,891 cached tokens. Direct Basalt reported
+0 of 1,928 and 0 of 1,956. Stable-tool forks and ordinary continuations
+passed the same reuse threshold. See the
+[per-trial counters](evals/results/2026-12-31-hy41-flash-responses.md#reported-tokens).
+These measurements cover the loading turn only.
+
+**H26 · [Focused client rerun](evals/responses/README.md) · Tested 2026-12-31**
+
+A fresh seed (375251) repeated text, full replay, native search completion
+and search caching once per route after the decoder checks were tightened.
+Both routes matched the original verdicts. Bifrost reported 0 of 1,880
+cached tokens on the loading turn and direct Basalt reported 0 of 1,938.
+The extra trials are separate from the 57-probe comparison. Both CLI
+sections contained these lines.
+
+```text
+item_replay                      supported       1/1  reasoning.content
+search_cache                     not_observed    0/1  reuse the prefix when calling the discovered function
+search_result                    supported       1/1  reasoning.content
+```
+
+### Basalt prompt placement
+
+**B1 · [Basalt v0.12.0](https://github.com/jesdga95/basalt/releases/tag/v0.12.0) · Retrieved 2026-12-31 UTC**
+
+The [tagged source tree](https://github.com/jesdga95/basalt/tree/09a63c28966a905ba28752d74fd99a7ce970c961)
+was the reference for these checks. The 40 downloaded documentation and
+source files matched their Git blob IDs. The deployment version was
+supplied by the operator. The live tests independently checked behavior.
+
+> Basalt 0.12.0
+
+**B2 · [Responses tool results](https://github.com/jesdga95/basalt/blob/v0.12.0/serve/api/responses.py#L307-L321) and [tool registry](https://github.com/jesdga95/basalt/blob/v0.12.0/serve/api/responses.py#L509-L550) · Retrieved 2026-12-31 UTC**
+
+The same native search output takes two paths. First the input converter
+keeps the returned schemas as text in the tool result.
+
+```python
+content = json.dumps(tools, ensure_ascii=False)
+```
+
+The tool collector separately scans history when client search is declared.
+
+> Re-advertise what earlier tool_search_output items in the history found.
+
+It adds previously absent functions to the request-wide template tools.
+Existing names are skipped. This explains why the original H25 exchange
+could invoke a new function yet lost reuse at discovery. The server's
+[regression tests](https://github.com/jesdga95/basalt/blob/v0.12.0/serve/tests/test_tool_search.py#L156-L195)
+also scope re-declaration to requests that still offer native search.
+
+```python
+def test_historical_search_without_current_declaration_does_not_add_tools(self):
+```
+
+[Direct insertion](https://github.com/jesdga95/basalt/blob/v0.12.0/serve/api/responses.py#L385-L415)
+is a different path. The server only sources its active set from
+`additional_tools` if the request omits the top-level `tools` field.
+An explicitly empty array also blocks this fallback, explaining the
+distinction between the first and mixed late definitions in H24.
+
+```python
+if "tools" not in req:
+```
+
+**B3 · [Responses handler](https://github.com/jesdga95/basalt/blob/v0.12.0/serve/handler_chat.py#L211-L223) and [prompt preparation](https://github.com/jesdga95/basalt/blob/v0.12.0/serve/service_prompt.py#L55-L65) · Retrieved 2026-12-31 UTC**
+
+The [handler passes messages and prompt tools separately](https://github.com/jesdga95/basalt/blob/v0.12.0/serve/handler_chat.py#L269-L274).
+The request collector runs before the model-specific renderer. H2 places
+the Hy4.1 tool list in the initial system envelope. A different model
+may render the list differently while receiving the same collected set.
+
+```python
+tools, names, skipped = responses_api.request_tools(req)
+```
+
+```python
+return prompt_tools, offered, force
+```
+
+[Tool ordering](https://github.com/jesdga95/basalt/blob/v0.12.0/serve/frontend.py#L594-L623)
+can also persist between requests. A remembered order with sufficient
+name overlap takes precedence, consistent with the earlier order failures.
+
+> Put `tools` in the order their names were first seen
+
+**B4 · [Search prefix comparison](evals/results/2026-12-31-hy41-flash-placement.md#search-prefix-comparison) · Tested 2026-12-31 UTC**
+
+Hy4.1-Flash on Basalt v0.12.0, directly and through Bifrost v1.6.6.
+Both batches used seed 430581, temperature zero, two trials and a
+2,048-token limit. The placement cases requested effort `none` to reduce
+variation in the acknowledgement and exact label controls. The initial
+exploration at default effort had inconsistent acknowledgements. The
+reported batches are separate from these exploratory runs.
+
+The [prefix probe](evals/responses/search_hoist_cache.md) used fresh
+sessions and five independently marked pairs. Every follow-up issued the
+exact structured call. Stable upfront controls hit, changed descriptions
+missed, and the only search hits followed the exact upfront prime.
+In both trials the gateway reused 1,687 tokens. Direct Basalt reused
+1,690 and 1,687. All absent and decoy primes produced zero follow-up
+hits. This isolates the declaration from search-result visibility and
+from unrelated cache loss.
+
+```text
+search_hoist_cache               supported       2/2
+search_schema_copies             supported       2/2
+```
+
+**B5 · [Description cost](evals/results/2026-12-31-hy41-flash-placement.md#search-description-cost) · Tested 2026-12-31 UTC**
+
+The [second test](evals/responses/search_schema_copies.md) varied only
+the length of the description within each case and required exact recall
+of an opaque label. Every trial gave the same deltas. These are verbatim
+rows from the generated report. Each cell gives cached/input tokens before
+and after padding, then the difference in total input tokens.
+
+```text
+| 1 | upfront | 0/280 → 0/536 (+256) | 0/280 → 0/536 (+256) |
+| 1 | result | 0/286 → 0/542 (+256) | 0/286 → 0/542 (+256) |
+| 1 | both | 0/338 → 0/850 (+512) | 0/338 → 0/850 (+512) |
+| 1 | search | 337/338 → 849/850 (+512) | 337/338 → 849/850 (+512) |
+```
+
+The native request immediately followed the explicit double placement.
+It reused all but the last input token with both lengths. Taken with B2
+and B4, this supports both upfront re-declaration and result retention.
+Only the added description text doubled in this measurement. Fixed
+schema overhead depends on each rendering.
+
+**B6 · [Role conversion](https://github.com/jesdga95/basalt/blob/v0.12.0/serve/frontend.py#L566-L571) and [model default](https://github.com/jesdga95/basalt/blob/v0.12.0/serve/models/__init__.py#L50) · Retrieved 2026-12-31 UTC**
+
+[Responses input conversion](https://github.com/jesdga95/basalt/blob/v0.12.0/serve/api/responses.py#L255-L263)
+maps developer to system. The frontend then applies a model flag to
+late system turns. The default for later text turns is described as follows.
+
+> they become user messages in place
+
+```python
+late_system = False
+```
+
+The [Muse](https://github.com/jesdga95/basalt/blob/v0.12.0/serve/models/museglimmer.py#L640-L642)
+and [Mistral](https://github.com/jesdga95/basalt/blob/v0.12.0/serve/models/mistral5.py#L420)
+dialects both override it for ordinary text histories.
+
+```python
+late_system = True
+```
+
+**B7 · [Late role comparison](evals/results/2026-12-31-hy41-flash-placement.md#late-role-comparison) · Tested 2026-12-31 UTC**
+
+The [role test](evals/responses/late_system_user_cache.md) placed the
+long filler inside the message whose role changed. Both routes recovered
+the correct labels. All eight role swaps reused every input token except
+one, like identical retries. An early label edit yielded zero hits.
+Visibility alone never established that the system role survived.
+
+```text
+| 1 | user-system | 0/1479 → 1478/1479 | 0/1480 → 1479/1480 |
+| 1 | system-user | 0/1481 → 1480/1481 | 0/1482 → 1481/1482 |
+```
+
+**B8 · [Messages adapter](https://github.com/jesdga95/basalt/blob/v0.12.0/serve/frontend.py#L816-L862) and [0.11 release notes](https://github.com/jesdga95/basalt/blob/v0.12.0/docs/changelog/0.11.0.md#L99) · Retrieved 2026-12-31 UTC**
+
+The Messages adapter separates known deferred definitions from the eager
+list and expands matching references as text inside tool results.
+
+```python
+target = deferred if t.get("defer_loading") is True else eager
+```
+
+> `/v1/messages` expands `defer_loading` tool references in search results and keeps the prompt prefix
+
+This is a promising comparison on the same model. It requires a
+previously registered schema. No Messages request was measured in B4–B7.
+
+### Basalt model selection
+
+**M1 · [Basalt v0.12.0 model matrix](https://github.com/jesdga95/basalt/blob/v0.12.0/docs/models/index.md) and [pack inventory](https://github.com/jesdga95/basalt/blob/v0.12.0/docs/models/models.json) · Retrieved 2026-12-31 UTC**
+
+The [download shortlist](BASALT.md) prioritizes distinct tests for the
+client. Configuration, engine version and quantization can all affect the
+result. These are source-based expectations. The live role and search
+measurements above cover Hy4.1-Flash only.
+
+> picks the chat format, tool syntax and thinking switch.
+
+The inventory identifies the selected Muse file as
+`Muse-Glimmer-1.5-30B-NVFP4.basalt`.
+
+**M2 · Model behavior · All sources retrieved 2026-12-31 UTC**
+
+The excerpts identify specific reasons to run or defer each experiment.
+B6 covers the two late-system overrides. B2–B3 explain why a change of
+weights alone is unlikely to change how the Responses route gathers tools.
+
+| Source | Short verbatim excerpt | Probe implication |
+| --- | --- | --- |
+| [Meta model card](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B) | “a 30-billion-parameter causal language model with a dedicated perception encoder” | The 30B release also offers a path to media blocks. |
+| [Muse format](https://github.com/jesdga95/basalt/blob/v0.12.0/docs/models/museglimmer.md#chat) | “`to=user` the answer, `to=commentary` an update” | Look for intermediate messages and whether the template's date changes the prefix. |
+| [Muse parser](https://github.com/jesdga95/basalt/blob/v0.12.0/serve/models/museglimmer.py#L363-L374) | `if recipient == "self" or recipient == "commentary" and self.json_answer:` | A JSON request routes commentary into reasoning. In ordinary output it can join content. The transport cannot assume recipients remain available. |
+| [Inkling 2 Mini](https://github.com/jesdga95/basalt/blob/v0.12.0/docs/models/inkling2.md#chat-thinking-and-tools) | “at `none` the model still writes a short thinking block” | Test JSON function arguments and compare effort 1–100, plain output and constrained output. |
+| [Qwen4 renderer](https://github.com/jesdga95/basalt/blob/v0.12.0/docs/models/qwen4-35b-a3b.md#chat) | “Replies are read by token id” | Compare literal markup with a real structured call. |
+| [Qwen4 tokenizer](https://huggingface.co/Qwen/Qwen4-35B-A3B/blob/main/README-tokenizer.md) | “Tool results are sorted by assistant call order only when every message in a consecutive tool-result run is text-only” | Also require explicit matching IDs. Compare B6 with the [reference encoder in Q2](#qwen). |
+| [Mistral 5 Nano](https://github.com/jesdga95/basalt/blob/v0.12.0/docs/models/mistral5.md#chat-format) | “Consecutive user messages are one `[INST]` turn” | Test merging across block boundaries, late instructions and persistent reasoning at `none`. The [pack](https://github.com/jesdga95/basalt/blob/v0.12.0/docs/models/mistral5.md#pack) is 55.15 GiB. |
+| [Gemma 4](https://github.com/jesdga95/basalt/blob/v0.12.0/docs/models/gemma4.md#chat) | “the parser turns them into JSON” | Check string delimiters, nested arguments and thinking on/off. The 12B text pack is 13.4 GiB. |
+| [DeepSeek adapter](https://github.com/jesdga95/basalt/blob/v0.12.0/serve/models/deepseek41.py#L54-L66) | `msgs[0]["tools"] = wrapped` | When there is no initial system message, the adapter inserts one. Contrast with the later system tool support in [D1](#deepseek). |
+| [DeepSeek-V4.1-Flash](https://github.com/jesdga95/basalt/blob/v0.12.0/docs/models/deepseek41.md#tool-calls) | “a DSML call block” | Use this for DSML parser coverage. [Hosted deferred loading](https://api-docs.deepseek.com/guides/tool_calls/) is a separate contract from Basalt. |
+| [Qwen3.8-Flash-Next](https://github.com/jesdga95/basalt/blob/v0.12.0/docs/models/qwen38-flash-next.md#chat-thinking-and-tools) | “the model may write the call before its own `</think>`” | Check whether the server returns a structured call without exposing call markup as answer text. |
+| [Qwen3.8-27B](https://github.com/jesdga95/basalt/blob/v0.12.0/docs/models/qwen38-27b.md) | “A dense model.” | The feature matrix lists similar tools and effort controls to Flash-Next. |
+| [Qwen3.6-35B-A3B](https://github.com/jesdga95/basalt/blob/v0.12.0/docs/models/qwen36-35b-a3b.md) | “Qwen3.6-35B-A3B is deprecated.” | A compatibility run needs a build with this model enabled. |
+| [Hy4.1 and Hy4](https://github.com/jesdga95/basalt/blob/v0.12.0/docs/models/hy41-flash.md#chat) | “The original Hy4-flash template also supports `max`.” | Test if this tier differs from `high` on the older release. |
+| [ERNIE-5.5-Flash](https://github.com/jesdga95/basalt/blob/v0.12.0/docs/models/ernie55.md#pack) | “166.72 GB” | A large text-only download for another XML call syntax. |
+| [GLM-5.3-Flash pack](https://github.com/jesdga95/basalt/blob/v0.12.0/docs/models/glm-5-3-flash.md#pack) | “No published pack.” | This release's instructions require conversion. |
+| [GLM dialect](https://github.com/jesdga95/basalt/blob/v0.12.0/serve/models/glm5next.py#L303-L309) | “`clear_thinking` is the switch” | Check prior-turn reasoning separately from current generation. |
+
+**M3 · Basalt pack listings · All retrieved 2026-12-31 UTC**
+
+These are single-file download sizes, copied from the file listings.
+No weights were downloaded. The memory required to serve each pack
+depends on hardware, offloading, context length and concurrency.
+
+| Listing | Verbatim filename | Listed size |
+| --- | --- | --- |
+| [Muse Glimmer](https://huggingface.co/jesdga/Muse-Glimmer-1.5-Basalt/tree/main) | `Muse-Glimmer-1.5-30B-NVFP4.basalt` | 19.3 GB |
+| [Inkling 2 Mini](https://huggingface.co/jesdga/Inkling-2-Mini-Basalt/tree/main) | `Inkling-2-Mini-NVFP4-MX8.basalt` | 19.6 GB |
+| [Qwen4](https://huggingface.co/jesdga/Qwen4-35B-A3B-Basalt/tree/main) | `Qwen4-35B-A3B-NVFP4.basalt` | 34.4 GB |
+| [DeepSeek](https://huggingface.co/jesdga/DeepSeek-V4.1-Flash-1214-Basalt/tree/main) | `DeepSeek-V4.1-Flash-1214-UD-IQ1_M.basalt` | 260 GB |

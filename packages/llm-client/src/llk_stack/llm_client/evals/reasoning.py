@@ -3,7 +3,6 @@
 from typing import Literal
 
 from ..core import Text, Thinking
-from ..profiles.probe import ProbeProfile
 from ..tools import ToolCall, ToolDefinition, ToolResult
 from .context import user
 from .runner import Probe, Trial, exact, thinking_field
@@ -24,7 +23,7 @@ def reasoning(mode: Literal["default", "effort", "template"]) -> Probe:
             await t.ask(
                 "separate reasoning" if enabled else "suppress reasoning",
                 question,
-                profile=ProbeProfile(request_options=options),
+                profile=t.profile(request_options=options),
                 check=lambda r, expected=enabled: (
                     correct(r) and bool(thinking_field(r)) == expected
                 ),
@@ -39,13 +38,15 @@ def reasoning(mode: Literal["default", "effort", "template"]) -> Probe:
 
 
 def replay(
-    key: Literal["reasoning", "reasoning_content"],
+    key: Literal[
+        "reasoning", "reasoning_content", "content", "summary", "content_only"
+    ],
     *,
     context: Literal["text", "tool", "declared"] = "text",
     toggle: Literal["preserve_thinking", "preserved_thinking"] | None = None,
 ) -> Probe:
     async def run(t: Trial) -> None:
-        profile = ProbeProfile(reasoning_field=key)
+        profile = t.profile(reasoning_field=key)
         control = t.marker("visible")
         code = t.marker()
         stock = ToolDefinition(
@@ -114,7 +115,7 @@ def replay(
                 await t.ask(
                     f"{toggle}={enabled}",
                     *history,
-                    profile=ProbeProfile(
+                    profile=t.profile(
                         reasoning_field=key,
                         request_options={"chat_template_kwargs": {toggle: enabled}},
                     ),
@@ -134,10 +135,11 @@ def replay(
         return Probe(
             toggle, f"Toggle text-turn recall with {toggle}", run, marker_group=group
         )
+    field = "content without an empty summary" if key == "content_only" else key
     description = (
-        f"Recall {key} with an unused tool declared"
+        f"Recall {field} with an unused tool declared"
         if context == "declared"
-        else f"Recall {key} from a {context} turn"
+        else f"Recall {field} from a {context} turn"
     )
     return Probe(f"replay_{context}_{key}", description, run, marker_group=group)
 

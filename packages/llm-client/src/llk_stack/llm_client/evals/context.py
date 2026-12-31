@@ -4,7 +4,6 @@ import json
 from typing import Literal
 
 from ..core import Instruction, Text
-from ..profiles.probe import ProbeProfile
 from .runner import Answer, Probe, Trial, exact
 
 
@@ -57,7 +56,7 @@ async def json_schema(t: Trial) -> None:
         "required": [key],
         "additionalProperties": False,
     }
-    profile = ProbeProfile(
+    profile = t.profile(
         request_options={
             "response_format": {
                 "type": "json_schema",
@@ -86,7 +85,7 @@ def output_limit(limit: Literal[1, 24]) -> Probe:
     async def run(t: Trial) -> None:
         target = f"{t.marker()} INDIGO MINT AMBER COBALT MAGENTA PINK BROWN PURPLE RED GREEN ORANGE WHITE BLUE BLACK"
         question = user(f"Repeat this entire line verbatim and nothing else: {target}")
-        async with t.open_client(ProbeProfile()) as client:
+        async with t.open_client(t.profile()) as client:
             session = client.session()
             session.append(question)
             short = session.fork()
@@ -113,7 +112,7 @@ async def stop_sequence(t: Trial) -> None:
     await t.ask(
         "stop at delimiter",
         question,
-        profile=ProbeProfile(request_options={"stop": [" END "]}),
+        profile=t.profile(request_options={"stop": [" END "]}),
         check=exact(start),
     )
 

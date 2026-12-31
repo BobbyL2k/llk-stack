@@ -1,5 +1,9 @@
 # Inspect a Chat Completions route
 
+For `POST /v1/responses`, use the [Responses catalog](responses/README.md)
+and pass `--transport responses` to the same CLI. Each transport has its
+own request shapes, output decoder and set of probes.
+
 Use the [probe CLI](../../examples/probe.py) from the `llm-client` package.
 Choose [named connections](../CONNECTIONS.md) for the model, engine and gateway
 combination you want to inspect. The route includes any server-side template,
