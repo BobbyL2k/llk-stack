@@ -1,7 +1,5 @@
 # Model and provider capability matrix
 
-> **KV revalidation.** Cache results before 2026-12-31 14:10 UTC are invalid. [Replacement trials and controls](RESEARCH.md#kv-cache-revalidation) use fresh prefixes on each route.
-
 [Design](DESIGN.md) · [Tool definitions](TOOL_DEFINITIONS.md) · [Evidence and retrieval dates](RESEARCH.md)
 
 Use the row for the **model and interface together**. A reference encoder
@@ -75,7 +73,7 @@ across the three models, each with zero cache reads.
 The [next turn after the lookup](evals/messages/reference_continuation_cache.md)
 reused the expanded prompt in all 12 Messages trials. A miss when adding a
 tool can therefore be a one-turn cost. These are endpoint counters on this
-stack. The [research appendix](RESEARCH.md#kv-cache-revalidation) records
+stack. The [research appendix](RESEARCH.md#kv-cache-measurement-method) records
 the controls and thresholds.
 
 See [Basalt download priorities](BASALT.md) for the next model experiments
@@ -132,7 +130,7 @@ One stable-tool control through Bifrost produced a call instead of
 the requested acknowledgement. That trial has no follow-up count.
 Direct Basalt hid the deferred tool and reused the prefix, but the tested
 Chat Completions search format could not subsequently expose it.
-See the [replacement counts](evals/results/2026-12-31-hy41-flash.md#reported-tokens).
+See the [per-trial token counts](evals/results/2026-12-31-hy41-flash.md#reported-tokens).
 
 The default schema call varied across identical requests. Check the number
 of calls and validate each argument object before dispatch. Both routes
@@ -177,7 +175,7 @@ model, transport and serving stack.
 | Reuse a fork with unchanged tools | 1/2, inconclusive | 2/2 |
 | Reuse when adding the first late function or discovering one by search | 0/2 each | 0/2 each |
 
-Use full replay with this deployment. The [new cache results](evals/results/2026-12-31-hy41-flash-responses.md#reported-tokens)
+Use full replay with this deployment. The [cache results](evals/results/2026-12-31-hy41-flash-responses.md#reported-tokens)
 show correct calls and zero cache reads on all four search loading turns.
 The [mixed late-tool case](evals/responses/inline_tool_cache.md) had high
 read counts where measured, but no trial met both behavioral prerequisites.
@@ -185,7 +183,7 @@ read counts where measured, but no trial met both behavioral prerequisites.
 ###### Prompt placement follow-up
 
 The [three placement checks](evals/results/2026-12-31-hy41-flash-placement.md)
-share the new cache batch and are separate from the 57 rows above.
+ran alongside the cache probes and are separate from the 57 rows above.
 
 | Measurement | Via Bifrost v1.6.6 | Direct Basalt |
 | --- | --- | --- |

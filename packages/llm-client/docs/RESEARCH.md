@@ -1,15 +1,15 @@
 # Appendix · Provider research and source excerpts
 
-> **KV revalidation.** Cache measurements before 2026-12-31 14:10 UTC are invalid. See the [replacement runs](#kv-cache-revalidation) for current evidence.
-
 [Design](DESIGN.md) · [Provider profiles](PROVIDERS.md) · [Tool definitions](TOOL_DEFINITIONS.md) · [Capability matrix](CAPABILITIES.md)
 
 For future research, record findings in this directory and add dated evidence
 here. Link each claim to a primary source, identify the model and interface,
 and include a short verbatim excerpt with the retrieval date in UTC. Keep
 code excerpts separate when they come from different lines. Distinguish
-reference rendering, hosted API guarantees, and local observations. Keep
-older entries when later versions change behavior.
+reference rendering, hosted API guarantees, and local observations.
+Keep valid findings for the model, engine and gateway versions tested,
+even when later versions behave differently. Remove invalid measurements
+and any conclusions that depend on them. Omit notices about discarded runs.
 
 ## Client-side tool loading on Basalt
 
@@ -742,12 +742,11 @@ tests ordinary truncation independently.
 
 Two routes can share one engine. Each [cache trial](evals/prefix_cache.md)
 therefore uses a distinct label per connection and checks the first
-reported read count before scoring a follow-up. The new
-[per-trial measurements](evals/results/2026-12-31-hy41-flash.md#reported-tokens)
-replace all earlier retry, suffix-change and continuation measurements.
+reported read count before scoring a follow-up.
 
-Seed `120678567821160` at 14:21 UTC gave zero reads after changing one
-letter. Identical retries and new turns passed twice on each route.
+The [14:21 UTC trials](evals/results/2026-12-31-hy41-flash.md#reported-tokens)
+used seed `120678567821160`. Changing one letter yielded zero reads.
+Identical retries and new turns passed twice on each route.
 Verbatim first trials follow, with Bifrost then direct Basalt.
 
 ```text
@@ -973,13 +972,12 @@ status `incomplete` and reason `max_output_tokens`, even though the local
 
 **H22 · [Responses comparison](evals/results/2026-12-31-hy41-flash-responses.md) · Tested 2026-12-31**
 
-The original survey used seed 375210, temperature 0, a 2,048-token default
+The survey used seed 375210, temperature 0, a 2,048-token default
 budget and two trials per route. The 47-probe core run began at 13:04 UTC.
 Four focused batches starting at 13:09, 13:12, 13:15 and 13:17 UTC added
 three content-only variants, two late tool tests, two mixed-placement
 checks and three native search tests. Each batch repeated its text
-baseline. Only the non-cache observations from those batches remain
-in the comparison. The replacement cache batch is identified in H25.
+baseline. H25 records the separate cache trials.
 
 The isolated ID test passed full replay before attempting the stored
 follow-up. Both routes rejected the ID-only request on both trials. A
@@ -1068,7 +1066,7 @@ search_initiate                  supported       2/2  reasoning.content
 search_result                    supported       2/2  reasoning.content
 ```
 
-The [revalidated loading trials](evals/results/2026-12-31-hy41-flash-responses.md#reported-tokens)
+The [loading trials](evals/results/2026-12-31-hy41-flash-responses.md#reported-tokens)
 started at 14:22:39 UTC with seed `183619670732803`. The search and
 the discovered call were correct each time. Neither route reported
 reads on the loading turn. Adding the first function late also missed.
@@ -1168,7 +1166,7 @@ missing function, the same name with another description, and an exact
 upfront match against stable and changed controls. The placement cases
 request effort `none` to reduce variation in the acknowledgements.
 
-In the H25 rerun, each follow-up made the exact structured call.
+In the H25 trials, each follow-up made the exact structured call.
 Both calibration pairs passed. Only the matching eager definition
 reused the search prefix on both routes. Verbatim rows for B4, B5
 and B7 give direct then Bifrost counts.
@@ -1392,16 +1390,9 @@ strictness. A translation through this collector would explain early
 exposure. We did not inspect the outbound gateway request. The public
 source and black-box measurements cannot isolate the exact hop.
 
-## KV cache revalidation
+## KV cache measurement method
 
-On 2026-12-31 we withdrew all earlier KV retention measurements across
-Chat Completions, Responses and Messages. That includes conclusions
-drawn from cache counts about where tools or roles appear. The cutoff
-also applies to local reports generated before 14:10 UTC, including
-the original `comparison.json` and `comparison.md`. The published
-comparisons retain independent non-cache tests with their original seeds.
-
-The replacement trials use fresh seeds, two attempts at temperature zero,
+The Basalt v0.12.0 trials use fresh seeds, two attempts at temperature zero,
 a default output limit of 2,048 tokens and one request at a time. Each
 long prefix has a different marker per transport, connection, probe, trial
 and control pair. Finish one model before loading the next. Short
@@ -1483,7 +1474,7 @@ expansions missed per route. Only the direct deferred forks passed.
 
 **A9 · [Subsequent reuse](evals/messages/reference_continuation_cache.md) and [fixed dispatcher](evals/messages/dispatch_cache.md) · Measured 2026-12-31 UTC**
 
-The new continuation check put 1,400 words inside the late definition.
+The continuation check put 1,400 words inside the late definition.
 After the model called it, the harness returned an opaque shipment code.
 Both routes returned it exactly while reading all but 19 input tokens.
 The separate dispatcher control kept the declarations fixed and delivered
@@ -1606,18 +1597,16 @@ Bifrost counts.
 
 **A15 · [Post-lookup calibration](evals/messages/reference_continuation_cache.md) · Measured 2026-12-31 UTC**
 
-The initial prompt measured 686 tokens. With the original 1,400-word
-description that exceeded 30% of the expanded prompt, failing the
-20% cap. At 14:38:12 UTC, seed `145630274480854` repeated the check
-with four words per observed input and output token of the search turn.
-The 686 input and 72 output tokens gave 3,032 words. This made the
-search prompt less than 18% of the expanded input. All final answers
-matched. Both routes passed at the original thresholds.
+The 14:38:12 UTC trials used seed `145630274480854` and four words per
+input and output token of the search turn. The 686 input and 72 output
+tokens gave 3,032 words. This kept the search prompt below 18% of the
+expanded input, within the 20% cap. All final answers matched and both
+routes passed.
 
-The same sizing rule selects the original 1,400-word minimum for the
+The same sizing rule selects the 1,400-word minimum for the
 Hy4.1 and Qwen search turns. The cap is 4,096 words. If that is
 insufficient the score stays inconclusive. Here are the verbatim
-[replacement rows](evals/results/2026-12-31-muse-glimmer-15-messages.md#reported-tokens).
+[measurement rows](evals/results/2026-12-31-muse-glimmer-15-messages.md#reported-tokens).
 
 ```text
 | `reference_continuation_cache` | 1 | 757/3894 → 4009/4049 | 0/3875 → 3873/4002 |

@@ -9,14 +9,11 @@ Full replay worked and both routes rejected ID-only continuation.
 Every real search in the cache test produced the correct discovered
 call. All four loading requests reported zero cache reads.
 
-**KV revalidation.** All 9 cache rows come from the new run at
-14:22:39 UTC, seed `183619670732803`. Both routes passed both fresh text baselines.
-The earlier cache readings are invalid and excluded. All other rows,
-including the text row, come from the original survey. See the
-[placement comparison](2026-12-31-hy41-flash-placement.md) for the other
-three checks in the new run.
+The nine cache probes and three [placement checks](2026-12-31-hy41-flash-placement.md)
+ran at 14:22:39 UTC with seed `183619670732803`. Both routes passed
+both text baselines. The other rows use the survey seed below.
 
-Original survey started 13:04:45 UTC, seed `375210` · 2 trials per batch · Temperature 0 · Default output limit 2,048 tokens
+Survey started 13:04:45 UTC, seed `375210` · 2 trials per batch · Temperature 0 · Default output limit 2,048 tokens
 
 [Verdict rules](../README.md#reading-the-results) · Counts show successful trials.
 

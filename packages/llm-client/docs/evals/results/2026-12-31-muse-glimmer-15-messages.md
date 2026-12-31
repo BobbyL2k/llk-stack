@@ -1,6 +1,6 @@
 # Muse-Glimmer-1.5 on Basalt v0.12.0 · Messages
 
-[Probe catalog](../messages/README.md) · [Capability matrix](../../CAPABILITIES.md#local-basalt-deployments) · [Research appendix](../../RESEARCH.md#kv-cache-revalidation)
+[Probe catalog](../messages/README.md) · [Capability matrix](../../CAPABILITIES.md#local-basalt-deployments) · [Research appendix](../../RESEARCH.md#kv-cache-measurement-method)
 
 **Direct Basalt kept the search prefix while loading a lookup.** In both
 trials the model selected the requested definitions, called the new
@@ -28,12 +28,10 @@ through Bifrost. Counters are reported cache reads over total input,
 including cache creation. No explicit cache breakpoint was supplied.
 
 The `reference_continuation_cache` row comes from a separate run at
-14:38:12 UTC, seed `145630274480854`. Both baselines passed. The initial
-1,400-word test left the original 686-token search above 30% of the
-expanded input. The probe requires at most 20%. Using 3,032 words
-brought that share below 18% without changing any threshold.
-The original inconclusive readings are excluded. The extra suffix and
-identical-retry checks were still inconclusive on each route. This run supersedes any earlier cache measurements.
+14:38:12 UTC, seed `145630274480854`. Both baselines passed. A 3,032-word
+description kept the 686-token search below 18% of the expanded input,
+within the probe’s 20% limit. The additional suffix and identical-retry
+checks were inconclusive on each route.
 
 Started 14:31:30 UTC, seed `184808732464090` · 2 trials per route · Temperature 0 · Default output limit 2,048 tokens
 

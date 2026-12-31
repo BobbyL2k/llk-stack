@@ -1,6 +1,6 @@
 # Hy4.1-Flash on Basalt v0.12.0 · Messages
 
-[Probe catalog](../messages/README.md) · [Capability matrix](../../CAPABILITIES.md#local-basalt-deployments) · [Research appendix](../../RESEARCH.md#kv-cache-revalidation)
+[Probe catalog](../messages/README.md) · [Capability matrix](../../CAPABILITIES.md#local-basalt-deployments) · [Research appendix](../../RESEARCH.md#kv-cache-measurement-method)
 
 **Use direct Messages for deferred loading on Hy4.1-Flash.** The
 model called the discovered lookup with a value available only in its
@@ -44,11 +44,11 @@ including cache creation. No explicit cache breakpoint was supplied.
 
 The `reference_cost` and `reference_continuation_cache` rows use
 a second run at 14:19:51 UTC, seed `209037257948019` with distinct lookup names
-per route. Both new baselines passed twice. In that run the standalone
+per route. Both baselines passed twice. In that run the standalone
 visibility check again passed once directly and never through Bifrost.
 Both eager expansion forks missed on each route. The deferred forks
 passed directly and missed through Bifrost. These extra attempts are
-separate from the counts below. Pre-14:10 UTC cache readings are invalid.
+separate from the counts below.
 
 Started 14:10:50 UTC, seed `247784919058408` · 2 trials per route · Temperature 0 · Default output limit 2,048 tokens
 

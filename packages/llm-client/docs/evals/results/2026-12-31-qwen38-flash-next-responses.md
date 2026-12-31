@@ -1,6 +1,6 @@
 # Qwen3.8-Flash-Next on Basalt v0.12.0 · Responses follow-up
 
-[Probe catalog](../responses/README.md#prompt-placement) · [Capability matrix](../../CAPABILITIES.md#local-basalt-deployments) · [Research appendix](../../RESEARCH.md#kv-cache-revalidation)
+[Probe catalog](../responses/README.md#prompt-placement) · [Capability matrix](../../CAPABILITIES.md#local-basalt-deployments) · [Research appendix](../../RESEARCH.md#kv-cache-measurement-method)
 
 **Both routes lost reuse on the search loading turn.** All four calls
 used the correct discovered function. Increasing the description length
@@ -22,7 +22,7 @@ different placement result on the same model.
 The client used `/v1/responses` on both routes. The placement probes
 request `reasoning.effort=none`. The baseline uses the route default.
 Each pair has its own label. The token counts are reported by the
-endpoint. A hit can include the generated acknowledgement. This run supersedes any earlier cache measurements.
+endpoint. A hit can include the generated acknowledgement.
 
 Started 14:30:00 UTC, seed `127470187947954` · 2 trials per route · Temperature 0 · Default output limit 2,048 tokens
 

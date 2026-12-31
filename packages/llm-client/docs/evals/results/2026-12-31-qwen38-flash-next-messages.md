@@ -1,6 +1,6 @@
 # Qwen3.8-Flash-Next on Basalt v0.12.0 · Messages
 
-[Probe catalog](../messages/README.md) · [Capability matrix](../../CAPABILITIES.md#local-basalt-deployments) · [Research appendix](../../RESEARCH.md#kv-cache-revalidation)
+[Probe catalog](../messages/README.md) · [Capability matrix](../../CAPABILITIES.md#local-basalt-deployments) · [Research appendix](../../RESEARCH.md#kv-cache-measurement-method)
 
 **Direct Basalt loaded deferred functions and kept the prefix.** The
 real search and lookup used the exact hidden argument. Cache reads
@@ -42,7 +42,7 @@ and [Responses checks](2026-12-31-qwen38-flash-next-responses.md).
 `direct` reached Basalt v0.12.0. `default` used Bifrost v1.6.6.
 The client used `/v1/messages` directly and `/anthropic/v1/messages`
 through Bifrost. Counters are reported cache reads over total input,
-including cache creation. No explicit cache breakpoint was supplied. This run supersedes any earlier cache measurements.
+including cache creation. No explicit cache breakpoint was supplied.
 
 Started 14:26:49 UTC, seed `85157568355980` · 2 trials per route · Temperature 0 · Default output limit 2,048 tokens
 

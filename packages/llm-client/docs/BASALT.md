@@ -1,7 +1,5 @@
 # What to probe next on Basalt v0.12.0
 
-> Cache measurements before 2026-12-31 14:10 UTC are invalid. See the [replacement runs](RESEARCH.md#kv-cache-revalidation).
-
 [Deployment matrix](CAPABILITIES.md#local-basalt-deployments) · [Source excerpts](RESEARCH.md#basalt-model-selection) · [Placement results](evals/results/2026-12-31-hy41-flash-placement.md)
 
 **Local models.** The [model inventories](RESEARCH.md#local-messages-deployment)

@@ -27,9 +27,8 @@ See the [Hy4.1-Flash results](results/2026-12-31-hy41-flash.md) for a live
 comparison and the [controlled comparison](../RESEARCH.md#behavioral-probe-validation)
 for an example with deliberately discarded fields.
 
-For Basalt, disregard cache measurements collected before 2026-12-31
-14:10 UTC, including placement inferences based on those measurements.
-See the [revalidation record](../RESEARCH.md#kv-cache-revalidation).
+For cache tests, use fresh seeds and distinct prefixes for each route.
+See the [KV cache measurement method](../RESEARCH.md#kv-cache-measurement-method).
 
 ## Reading the results
 

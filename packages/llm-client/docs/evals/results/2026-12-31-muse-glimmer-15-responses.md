@@ -1,6 +1,6 @@
 # Muse-Glimmer-1.5 on Basalt v0.12.0 · Responses follow-up
 
-[Probe catalog](../responses/README.md#prompt-placement) · [Capability matrix](../../CAPABILITIES.md#local-basalt-deployments) · [Research appendix](../../RESEARCH.md#kv-cache-revalidation)
+[Probe catalog](../responses/README.md#prompt-placement) · [Capability matrix](../../CAPABILITIES.md#local-basalt-deployments) · [Research appendix](../../RESEARCH.md#kv-cache-measurement-method)
 
 **Late roles showed distinct cache behavior.** The main direct tests
 read the labels correctly and missed on all four swaps. Identical
@@ -29,8 +29,7 @@ placement controls twice. Neither route passed description-cost calibration.
 The client used `/v1/responses` on both routes. The placement probes
 request `reasoning.effort=none`. The baseline uses the route default.
 Each pair has its own label. The token counts are reported by the
-endpoint. A hit can include the generated acknowledgement. These runs
-supersede the withdrawn measurements.
+endpoint. A hit can include the generated acknowledgement.
 
 Started 14:36:54 UTC, seed `192487646163035` · 2 trials per route · Temperature 0 · Default output limit 2,048 tokens
 
