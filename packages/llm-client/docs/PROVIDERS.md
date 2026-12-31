@@ -1,6 +1,6 @@
 # Provider integrations and profiles
 
-[Back to the client design](DESIGN.md)
+[Back to the client design](DESIGN.md) · [Research appendix](RESEARCH.md) · [Capability matrix](CAPABILITIES.md)
 
 ## ChatCompletion
 
@@ -55,6 +55,41 @@ how the profile handles developer instructions and later system instructions.
 | `"api"` | Send the original role and let the server decide how to handle it. |
 
 Both permissive policies preserve the original instruction in the ledger.
+
+### Qwen4 research
+
+The [Qwen4-35B-A3B reference encoder](RESEARCH.md#qwen) accepts later system
+text and maps developer messages to system turns. Its effort choices are
+`off`, `low`, `high`, and `xhigh`, with `high` as the default. Tool declarations
+still go into the first system turn. See [initial placement](TOOL_DEFINITIONS.md#where-do-initial-tool-definitions-appear).
+The library has no Qwen4 profile yet.
+
+### Tencent Hy4.1-flash research
+
+The [reference template and local render](RESEARCH.md#tencent-hy41-flash)
+support deferred functions and schema delivery through tool replies. For
+example, the following content part belongs in the search tool's result.
+
+```json
+{
+  "type": "tool_search_output",
+  "tools": [
+    {
+      "name": "stock",
+      "description": "Look up inventory by SKU.",
+      "parameters": {
+        "type": "object",
+        "properties": {"sku": {"type": "string"}},
+        "required": ["sku"]
+      }
+    }
+  ]
+}
+```
+
+This illustrates the template input. Confirm that the serving endpoint
+accepts structured tool content before using it. The library does not yet
+implement a Hy4.1 profile.
 
 ### Native state and branching
 
