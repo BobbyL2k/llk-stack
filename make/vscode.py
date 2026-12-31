@@ -9,13 +9,23 @@ from pathlib import Path
 
 def workspace_folders(root: Path) -> list[dict[str, str]]:
     output = subprocess.check_output(["git", "worktree", "list", "--porcelain", "-z"])
-    folders = []
+    checkouts = []
     for field in os.fsdecode(output).split("\0"):
         if field.startswith("worktree "):
             checkout = Path(field.removeprefix("worktree "))
             if checkout.parent == root and (checkout / ".git").exists():
-                folders.append({"path": checkout.name})
-    folders.sort(key=lambda folder: folder["path"] != "main")
+                checkouts.append(checkout)
+    folders = []
+    for checkout in sorted(checkouts, key=lambda p: (p.name != "main", p.name)):
+        for package in sorted(checkout.glob("packages/*")):
+            if package.is_dir() and not package.name.startswith("."):
+                folders.append(
+                    {
+                        "name": f"{checkout.name} / {package.name}",
+                        "path": package.relative_to(root).as_posix(),
+                    }
+                )
+        folders.append({"path": checkout.name})
     folders.append({"path": "."})
     return folders
 
@@ -24,7 +34,7 @@ def checkout_patterns(folders: list[dict[str, str]]) -> set[str]:
     return {
         glob.escape(folder["path"])
         for folder in folders
-        if folder.get("path") not in (None, ".")
+        if folder.get("path") not in (None, ".") and "/" not in folder["path"]
     }
 
 
@@ -55,6 +65,9 @@ def main() -> None:
     folder_config = read_config(settings)
     previous = checkout_patterns(workspace_config.get("folders", []))
     workspace_config["folders"] = workspace_folders(root)
+    # The standalone package roots remain visible in the multi-root workspace.
+    settings_config = workspace_config.setdefault("settings", {})
+    settings_config.setdefault("files.exclude", {})["packages"] = True
     current = checkout_patterns(workspace_config["folders"])
     excludes = folder_config.setdefault("files.exclude", {})
     for pattern in previous - current:

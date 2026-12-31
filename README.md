@@ -42,13 +42,16 @@ parent `AGENTS.md` for shared workspace guidance. Both live outside Git.
 
 For VS Code, `make -C main vscode` runs the generator through uv and creates two files:
 
-- Open `llk-stack.code-workspace` to see each sibling checkout as a separate
-  workspace folder, with `main/` first and the parent folder last.
+- Open `llk-stack.code-workspace` to see folders grouped by worktree, starting
+  with `main/`. Each group lists the directories under `packages/` alphabetically
+  (for example, `main / llm-client`), followed by the worktree root. The shared
+  parent folder comes last. The workspace hides the duplicate `packages/`
+  folder under each checkout. Opening a checkout directly still shows it.
 - The parent's `.vscode/settings.json` hides duplicate checkout entries in
   Explorer under the parent folder only. Opening the parent directory directly
   also hides those checkouts.
 
-Rerun the target after adding or removing worktrees. It replaces the workspace
+Rerun the target after adding or removing packages or worktrees. It replaces the workspace
 folder list and refreshes the checkout exclusions in `files.exclude` while
 preserving unrelated settings. Both files must use plain JSON.
 
