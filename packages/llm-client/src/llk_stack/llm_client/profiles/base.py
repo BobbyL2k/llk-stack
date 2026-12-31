@@ -3,6 +3,7 @@ from dataclasses import dataclass, field
 from typing import Never
 
 from ..core import Block, BlockSet, ExtensionBlock, Instruction, Text
+from ._discovery import Catalog
 
 
 @dataclass(slots=True)
@@ -11,6 +12,7 @@ class ChatState[B: ExtensionBlock = Never]:
     tail: tuple[Block | B, ...] = ()
     tools: dict[str, bytes] = field(default_factory=dict)
     call_ids: set[str] = field(default_factory=set)
+    catalog: Catalog = field(default_factory=Catalog)
     pending: set[str] = field(default_factory=set)
 
     @property
@@ -32,6 +34,10 @@ class ChatProfile[B: ExtensionBlock = Never]:
 
     def _validate_history(self, blocks: Sequence[Block | B]) -> None:
         self.validate_append(ChatState(), blocks)
+
+    @property
+    def client_deferred(self) -> frozenset[str]:
+        return frozenset()
 
     def upfront_tool(self, block: Block | B) -> dict | None:
         """Return a request-wide declaration, or keep this block in the message stream."""

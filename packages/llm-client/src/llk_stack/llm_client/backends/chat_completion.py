@@ -1,13 +1,14 @@
 import json
 from collections.abc import Sequence
 from itertools import chain
-from typing import Never
+from typing import Never, cast
 
 import httpx
 
 from ..core import Block, BlockSet, Client, ExtensionBlock, Result, Usage
+from ..profiles._discovery import Catalog
 from ..profiles.base import ChatProfile, ChatState
-from ..tools import ToolCall, ToolResult
+from ..tools import ToolCall, ToolDefinition, ToolReferenceResult, ToolResult
 
 
 class ChatCompletion[B: ExtensionBlock = Never](Client[ChatState[B], B]):
@@ -56,9 +57,23 @@ class ChatCompletion[B: ExtensionBlock = Never](Client[ChatState[B], B]):
         self.block_set.validate_types(blocks)
         self._profile.validate_append(state, blocks)
         # Stage the batch before mutating any native state.
+        deferred = self._profile.client_deferred
+        staged = Catalog() if deferred else None
         tools = {}
         additions = []
         for block in blocks:
+            if (
+                isinstance(block, ToolDefinition)
+                and staged is not None
+                and block.name in deferred
+            ):
+                staged.register(block)
+                continue
+            if isinstance(block, ToolReferenceResult):
+                if staged is None:
+                    raise ValueError("Tool references require client-deferred tools")
+                additions.append(cast(B, state.catalog.expand(block, staged)))
+                continue
             declaration = self._profile.upfront_tool(block)
             if declaration is not None:
                 name = declaration["function"]["name"]
@@ -79,6 +94,8 @@ class ChatCompletion[B: ExtensionBlock = Never](Client[ChatState[B], B]):
             state.messages[start:] = encoded
             state.tail = tail
 
+        if staged is not None:
+            state.catalog.commit(staged)
         state.tools.update(tools)
         for block in additions:
             if isinstance(block, ToolCall):
@@ -93,6 +110,7 @@ class ChatCompletion[B: ExtensionBlock = Never](Client[ChatState[B], B]):
             messages=state.messages.copy(),
             tail=state.tail,
             tools=state.tools.copy(),
+            catalog=state.catalog.fork(),
             call_ids=state.call_ids.copy(),
             pending=state.pending.copy(),
         )
@@ -100,7 +118,11 @@ class ChatCompletion[B: ExtensionBlock = Never](Client[ChatState[B], B]):
     def trim_state(
         self, state: ChatState[B], blocks: Sequence[Block | B], n: int
     ) -> ChatState[B]:
-        if state.tools or len(state.messages) != len(blocks):
+        if (
+            state.tools
+            or state.catalog.definitions
+            or len(state.messages) != len(blocks)
+        ):
             return super().trim_state(state, blocks, n)
         del state.messages[n:]
         state.tail = (blocks[n - 1],) if n else ()

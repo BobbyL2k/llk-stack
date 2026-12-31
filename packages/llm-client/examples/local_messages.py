@@ -9,8 +9,8 @@ from _inventory import STOCK, lookup_stock
 
 from llk_stack.llm_client.backends.messages import Messages
 from llk_stack.llm_client.core import Text
-from llk_stack.llm_client.profiles.messages import MessagesProfile, ToolReferenceResult
-from llk_stack.llm_client.tools import ToolDefinition, ToolSet
+from llk_stack.llm_client.profiles.messages import MessagesProfile
+from llk_stack.llm_client.tools import ToolDefinition, ToolReferenceResult, ToolSet
 
 SEARCH = ToolDefinition(
     "search_tools",

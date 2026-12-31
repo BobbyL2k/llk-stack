@@ -25,6 +25,7 @@ prompt. Changing the request-wide list between calls counts as none of these.
 | [Anthropic Messages](RESEARCH.md#anthropic-messages) | Before, documented cache hierarchy | Beta on supported models | Yes, by reference | Yes |
 | [Gemini GenerateContent](RESEARCH.md#google) | Unverified | Unverified | Unverified | Unverified |
 | [Qwen3.8-Flash-Next template](RESEARCH.md#qwen) | Before, same turn | No | No | No |
+| [Qwen3.8-Flash-Next via direct Basalt v0.12.0 Messages](RESEARCH.md#qwen-on-basalt-messages) | Eager tools only | No | Client search with references | Yes, expanded by Basalt |
 | [Qwen4-35B-A3B encoder](RESEARCH.md#qwen) | Before, in the generated effort turn | No | No | No |
 | [Tencent Hy4.1-flash template](RESEARCH.md#tencent-hy41-flash) | Before, same turn | No | Yes, tool result parts | Yes |
 | [DeepSeek V4.1 Flash 1214 encoder](RESEARCH.md#deepseek) | After, same turn | Yes, system message | Unverified | Unverified |
@@ -83,6 +84,13 @@ and a comparison of all thirteen supported model families.
 The [Qwen3.8-Flash-Next test](RESEARCH.md#local-qwen-manual-tool-call)
 confirmed a manual tool call and follow-up answer through Bifrost v1.6.6
 on Basalt v0.8.0.
+
+#### Client-side tool loading
+
+[Chat Completions and Responses trials](evals/results/2026-12-31-client-discovery.md)
+on all three models verified description access with cache reuse in 21/24
+trials. No basic or typed invocation passed. For this stack, use direct
+Messages when the model needs to call a discovered function by name.
 
 #### Hy4.1-Flash on Basalt v0.12.0
 

@@ -1,7 +1,7 @@
 """Shared tool blocks. Schemas and arguments are copied at the JSON boundary."""
 
 import json
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import ClassVar
 
@@ -86,7 +86,7 @@ class ToolCall(ExtensionBlock):
 
 @dataclass(frozen=True, slots=True)
 class ToolReply(ExtensionBlock):
-    """Common call link for plain text and provider-specific replies."""
+    """Common call link for plain text and structured replies."""
 
     source: ClassVar[str] = "tool"
     call_id: str
@@ -106,8 +106,27 @@ class ToolResult(ToolReply):
             raise TypeError("Expected text tool result")
 
 
-type ToolBlocks = ToolDefinition | ToolCall | ToolResult
-TOOL_BLOCKS = (ToolDefinition, ToolCall, ToolResult)
+@dataclass(frozen=True, slots=True, init=False)
+class ToolReferenceResult(ToolReply):
+    """Answer a discovery call with references to previously declared tools."""
+
+    # Preserve the original serialized kind for existing Messages ledgers.
+    kind: ClassVar[str] = "messages.tool_reference_result"
+    names: tuple[str, ...]
+
+    def __init__(self, call_id: str, names: Sequence[str]):
+        ToolReply.__init__(self, call_id)
+        if isinstance(names, str) or not isinstance(names, Sequence) or not names:
+            raise ValueError("Expected one or more tool names")
+        if any(not isinstance(n, str) or not n.strip() for n in names):
+            raise ValueError("Invalid tool name")
+        if len(set(names)) != len(names):
+            raise ValueError("Duplicate tool reference")
+        object.__setattr__(self, "names", tuple(names))
+
+
+type ToolBlocks = ToolDefinition | ToolCall | ToolResult | ToolReferenceResult
+TOOL_BLOCKS = (ToolDefinition, ToolCall, ToolResult, ToolReferenceResult)
 
 
 type Handler = Callable[[dict], str | Awaitable[str]]

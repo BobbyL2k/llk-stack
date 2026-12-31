@@ -13,13 +13,13 @@ from llk_stack.llm_client.profiles.messages import (
     MessageBlocks,
     MessagesProfile,
     ThinkingPart,
-    ToolReferenceResult,
 )
 from llk_stack.llm_client.profiles.responses import ResponsesProfile
 from llk_stack.llm_client.tools import (
     TOOL_BLOCKS,
     ToolCall,
     ToolDefinition,
+    ToolReferenceResult,
     ToolResult,
     ToolSet,
 )
@@ -31,7 +31,10 @@ USER = Text("user", "Check inventory.")
 DEFER = MessagesProfile(deferred_tools=frozenset({"stock", "price"}))
 CALL = ToolCall("lookup", "find", {})
 REF = ToolReferenceResult(CALL.id, ("stock",))
-EXTENSIONS = (*TOOL_BLOCKS, ThinkingPart, ToolReferenceResult)
+EXTENSIONS = (
+    *TOOL_BLOCKS,
+    ThinkingPart,
+)
 
 
 def text(value):
@@ -93,7 +96,7 @@ if TYPE_CHECKING:
     instance.session().append(ExtensionBlock())  # ty: ignore[invalid-argument-type]
     instance.session().append(REF)
     other = Responses(base_url="", model="", api_key="")
-    other.session().append(REF)  # ty: ignore[invalid-argument-type]
+    other.session().append(REF)
 
 
 @pytest.mark.parametrize(

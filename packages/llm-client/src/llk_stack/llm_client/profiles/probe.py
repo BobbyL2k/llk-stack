@@ -36,7 +36,17 @@ class ProbeProfile(ToolChatProfile):
     inline_tools: frozenset[str] = frozenset()
     deferred_tools: frozenset[str] = frozenset()
 
+    tool_loading_policy: Literal["api", "client"] = "api"
+
+    @property
+    def client_deferred(self) -> frozenset[str]:
+        return (
+            self.deferred_tools if self.tool_loading_policy == "client" else frozenset()
+        )
+
     def __post_init__(self):
+        if self.tool_loading_policy not in ("api", "client"):
+            raise ValueError("Unknown tool loading policy")
         if self.reasoning_field not in ("reasoning", "reasoning_content"):
             raise ValueError("Unknown reasoning field")
         reserved = {"model", "messages", "tools", "max_tokens", "stream"}
@@ -59,7 +69,11 @@ class ProbeProfile(ToolChatProfile):
         if isinstance(block, ToolDefinition) and block.name in self.inline_tools:
             return None
         tool = super().upfront_tool(block)
-        if tool and tool["function"]["name"] in self.deferred_tools:
+        if (
+            self.tool_loading_policy == "api"
+            and tool
+            and tool["function"]["name"] in self.deferred_tools
+        ):
             tool["function"]["defer_loading"] = True
         return tool
 

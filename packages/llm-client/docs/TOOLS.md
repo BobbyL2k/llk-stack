@@ -12,7 +12,7 @@ Run `uv run examples/tool_calling.py` from the package directory with
 a [local connection](CONNECTIONS.md) configured. The [example](../examples/tool_calling.py) calls a local
 inventory function. In manual mode the caller executes every handler.
 
-Import `ToolDefinition`, `ToolCall`, and `ToolResult` from
+Import `ToolDefinition`, `ToolCall`, `ToolResult` and `ToolReferenceResult` from
 `llk_stack.llm_client.tools`. Their shared union is `ToolBlocks`. Append
 definitions before the first user turn. Each generation returns ordered
 blocks and a `result.calls` tuple. The session has already recorded those
@@ -60,6 +60,42 @@ to the route. On [Basalt v0.12.0](CAPABILITIES.md#responses), a first
 late function worked, but mixing it with an existing upfront function
 failed both trials. For that deployment, declare known functions upfront.
 
+## Client-side tool loading
+
+Chat Completions with Qwen and Responses support the same opt-in conversion.
+Keep the search function eager. Select the names to hide on the profile.
+
+```python
+from llk_stack.llm_client.profiles.qwen import Qwen38FlashNext
+from llk_stack.llm_client.profiles.responses import ResponsesProfile
+from llk_stack.llm_client.tools import ToolReferenceResult
+
+hidden = frozenset({"stock"})
+chat = Qwen38FlashNext(tool_loading_policy="client", deferred_tools=hidden)
+responses = ResponsesProfile(tool_loading_policy="client", deferred_tools=hidden)
+
+# In a session created with either profile, after validating the search call
+session.append(stock_definition, ToolReferenceResult(search_call.id, ("stock",)))
+```
+
+If you already appended the definition, append just the reference. The
+client keeps selected definitions out of top-level `tools` on every turn.
+It encodes the referenced functions in order as a JSON array of
+`name`, `description` and `parameters` objects. Chat sends the array as
+tool message text and Responses sends it as `function_call_output.output`.
+Unreferenced hidden definitions and all output schemas stay local. The ledger retains the original blocks.
+Restore with the same profile settings or check compatibility with a new one.
+
+A reference must answer a pending call and name previously declared hidden
+tools. Production profiles reject calls to hidden tools until referenced.
+Binding and authorization remain separate. Servers that constrain calls to
+top-level names can still read the schema and then repeat search. Test
+[visibility](evals/client_visibility.md), [invocation](evals/client_call.md),
+[argument types](evals/client_types.md), [read cache](evals/client_visibility_cache.md)
+and [call cache](evals/client_cache.md) separately. The
+[Basalt tests](evals/results/2026-12-31-client-discovery.md) verified
+cached reads but no successful invocation with this conversion.
+
 ## Messages tool references
 
 Use [Messages](PROVIDERS.md#messages) when the route supports deferred
@@ -67,8 +103,8 @@ tools by reference. The [working example](../examples/local_messages.py)
 uses an eager search function and a deferred inventory function.
 
 ```python
-from llk_stack.llm_client.profiles.messages import MessagesProfile, ToolReferenceResult
-from llk_stack.llm_client.tools import ToolSet
+from llk_stack.llm_client.profiles.messages import MessagesProfile
+from llk_stack.llm_client.tools import ToolReferenceResult, ToolSet
 
 profile = MessagesProfile(deferred_tools=frozenset({"stock"}))
 # Create the Messages client with this profile. After verifying the search call,

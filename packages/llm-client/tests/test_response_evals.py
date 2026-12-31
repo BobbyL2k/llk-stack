@@ -13,6 +13,8 @@ from llk_stack.llm_client.backends.responses import Responses
 from llk_stack.llm_client.evals.responses import PROBES, evaluate, select
 from llk_stack.llm_client.evals.runner import Status
 
+from .discovery import discovery
+
 
 def marker(text):
     match = re.search(r"\b[A-F0-9]{10}\b", text)
@@ -80,6 +82,8 @@ class NativeEndpoint:
         self.demote = demote
 
     def __call__(self, body):
+        if response := discovery(body, self.cache):
+            return response
         assert not {
             "max_tokens",
             "messages",

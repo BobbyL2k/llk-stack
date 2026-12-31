@@ -39,7 +39,7 @@ should select a profile with appropriate validation.
 - `reasoning_field` chooses the field used to replay a Thinking block.
   Returned thinking records the decoded field name separately from its text.
 - `inline_tools` puts named definitions into system turns at their ledger position.
-  `deferred_tools` sets `function.defer_loading` on selected upfront tools.
+  With the default API policy, `deferred_tools` sets `function.defer_loading` on selected upfront tools.
 - A `SearchOutput` block encodes a JSON list of declarations as a structured
   `tool_search_output` part in a tool reply.
 - `request_options` supplies fields such as `reasoning_effort`, `tool_choice`
@@ -75,7 +75,9 @@ how the profile handles developer instructions and later system instructions.
 Both permissive policies preserve the original instruction in the ledger.
 
 The Qwen profile supports [manual and automatic tool calls](TOOLS.md). It renders upfront
-definitions in declaration order and rejects late definitions. Adjacent
+definitions in declaration order. The default `tool_loading_policy="strict"`
+rejects late definitions. [Client loading](TOOLS.md#client-side-tool-loading)
+allows selected definitions to arrive alongside a search reply. Adjacent
 thinking, optional model text, and calls form a single assistant message.
 Each result is a separate tool message with its matching call ID.
 
@@ -149,6 +151,10 @@ defaults. The [profile](../src/llk_stack/llm_client/profiles/responses.py)
 also accepts request options such as `temperature`, `text.format` and
 `tool_choice`. Options are client settings. Append `Instruction` blocks
 for instructions that should travel with the exported history.
+
+Responses defaults to `tool_loading_policy="api"`, which sends
+`defer_loading` for selected definitions. [Client loading](TOOLS.md#client-side-tool-loading)
+expands references into ordinary function outputs instead.
 
 ### Continuation and replay
 
@@ -269,16 +275,14 @@ whenever it is present in the request.
 Unsigned thinking maps to `Thinking`. A signed or redacted block uses
 `ThinkingPart`, which retains the native payload but stays out of visible
 text. Restore with the same placement profile. For a ledger that uses
-tools and both native extensions, the decoder is explicit.
+shared tools and native thinking, the decoder is explicit.
 
 ```python
 from llk_stack.llm_client.core import Ledger
-from llk_stack.llm_client.profiles.messages import ThinkingPart, ToolReferenceResult
+from llk_stack.llm_client.profiles.messages import ThinkingPart
 from llk_stack.llm_client.tools import TOOL_BLOCKS
 
-history = Ledger.from_bytes(
-    data, extensions=(*TOOL_BLOCKS, ThinkingPart, ToolReferenceResult)
-)
+history = Ledger.from_bytes(data, extensions=(*TOOL_BLOCKS, ThinkingPart))
 session = client.session(history.for_target(client.block_set))
 ```
 

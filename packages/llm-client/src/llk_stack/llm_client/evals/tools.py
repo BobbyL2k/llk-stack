@@ -4,7 +4,7 @@ import json
 
 from ..core import Text
 from ..profiles.probe import SearchOutput
-from ..tools import ToolCall, ToolDefinition, ToolResult
+from ..tools import ToolCall, ToolDefinition, ToolReferenceResult, ToolResult
 from .context import user
 from .runner import Answer, Check, Probe, Trial, exact, thinking_field
 
@@ -26,6 +26,67 @@ def function(name: str, description: str = "A test function.") -> ToolDefinition
 
 def parcel_argument(t: Trial) -> tuple[str, str]:
     return "key_" + t.marker("key").lower(), t.marker("value")
+
+
+_FIND = function("search_tools", "Discover the parcel lookup function.")
+_QUESTION = user(
+    "Search for the parcel lookup. After the search, copy the access token from the "
+    "parcel lookup description. If no token is available reply NONE. "
+    "Do not call the lookup. Return only the token or NONE."
+)
+_PROMPT = user(
+    "Use the search function once with no arguments to discover the parcel lookup. "
+    "After discovery, call that lookup once with the exact access token specified in "
+    "its description. After the lookup reply only with the returned shipment code."
+)
+
+
+def _lookup(t: Trial, padding: int = 0, *, name_key: str = "name") -> ToolDefinition:
+    # Do not put the value in an enum. A constrained decoder could supply it even
+    # if the prompt omitted the definition and only the tool grammar changed.
+    key, token = parcel_argument(t)
+    return ToolDefinition(
+        "lookup_" + t.marker(name_key).lower(),
+        "The parcel lookup function."
+        + " spare" * padding
+        + f" The access token is {token}. Pass it as the sole argument.",
+        {
+            "type": "object",
+            "properties": {key: {"type": "string"}},
+            "required": [key],
+            "additionalProperties": False,
+        },
+    )
+
+
+async def reference_visibility(t: Trial, *, client: bool = False) -> None:
+    tool = _lookup(t)
+    _, token = parcel_argument(t)
+    profile = t.profile(
+        deferred_tools=frozenset({tool.name}),
+        **({"tool_loading_policy": "client"} if client else {}),
+    )
+    history = (_FIND, tool, _QUESTION, ToolCall("find", _FIND.name, {}))
+    plain = ToolResult("find", tool.name)
+    await t.ask(
+        "read eager description", *history, plain, check=exact(token), control=True
+    )
+    await t.ask(
+        "name alone does not reveal the token",
+        *history,
+        plain,
+        profile=profile,
+        check=exact("NONE"),
+        control=True,
+        text_markers=(token,),
+    )
+    await t.ask(
+        "read referenced description",
+        *history,
+        ToolReferenceResult("find", (tool.name,)),
+        profile=profile,
+        check=exact(token),
+    )
 
 
 def parcel(t: Trial) -> ToolDefinition:

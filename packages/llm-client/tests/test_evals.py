@@ -14,6 +14,8 @@ from llk_stack.llm_client.evals.chat_completion import PROBES, select
 from llk_stack.llm_client.evals.runner import Status, evaluate
 from llk_stack.llm_client.profiles.probe import ProbeProfile
 
+from .discovery import discovery
+
 
 def reply(text=None, *, finish="stop", usage=None, **fields):
     return httpx.Response(
@@ -52,6 +54,8 @@ def code(text):
 
 def reference(body, *, cache=None):
     """Use only the received wire fields. No knowledge of the runner's seed or answers."""
+    if response := discovery(body, cache):
+        return response
     messages = body["messages"]
     prompt = messages[-1]["content"]
     first = messages[0]["content"]

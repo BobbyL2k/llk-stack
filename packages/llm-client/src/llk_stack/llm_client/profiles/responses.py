@@ -3,10 +3,18 @@
 import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import ClassVar
+from typing import ClassVar, Literal
 
 from ..core import Block, BlockSet, ExtensionBlock, Instruction, Text, Thinking
-from ..tools import TOOL_BLOCKS, ToolBlocks, ToolCall, ToolDefinition, ToolResult
+from ..tools import (
+    TOOL_BLOCKS,
+    ToolBlocks,
+    ToolCall,
+    ToolDefinition,
+    ToolReply,
+    ToolResult,
+)
+from ._discovery import Catalog
 
 
 def _texts(parts: object, kind: str) -> str:
@@ -62,6 +70,7 @@ class ResponsesState:
     tools: dict[str, bytes] = field(default_factory=dict)
     defined: set[str] = field(default_factory=set)
     call_ids: set[str] = field(default_factory=set)
+    catalog: Catalog = field(default_factory=Catalog)
     pending: set[str] = field(default_factory=set)
     previous_id: str | None = field(default=None, repr=False)
     sent: int = 0
@@ -77,7 +86,17 @@ class ResponsesProfile:
     deferred_tools: frozenset[str] = frozenset()
     inline_tools: frozenset[str] = frozenset()
 
+    tool_loading_policy: Literal["api", "client"] = "api"
+
+    @property
+    def client_deferred(self) -> frozenset[str]:
+        return (
+            self.deferred_tools if self.tool_loading_policy == "client" else frozenset()
+        )
+
     def __post_init__(self):
+        if self.tool_loading_policy not in ("api", "client"):
+            raise ValueError("Unknown tool loading policy")
         if not isinstance(self.use_previous_response_id, bool) or not isinstance(
             self.omit_empty_reasoning_summary, bool
         ):
@@ -111,6 +130,7 @@ class ResponsesProfile:
     def validate_append(
         self, state: ResponsesState, blocks: Sequence[Block | ResponseBlocks]
     ) -> None:
+        state.catalog.validate(blocks, self.client_deferred)
         names = set()
         ids = set()
         pending = state.pending.copy()
@@ -126,7 +146,7 @@ class ResponsesProfile:
                     raise ValueError("Duplicate tool call ID")
                 ids.add(block.id)
                 pending.add(block.id)
-            elif isinstance(block, ToolResult):
+            elif isinstance(block, ToolReply):
                 if block.call_id not in pending:
                     raise ValueError("Unknown or resolved tool call ID")
                 pending.remove(block.call_id)
@@ -164,7 +184,7 @@ class ResponsesProfile:
             "description": definition.description,
             "parameters": definition.input_schema,
         }
-        if definition.name in self.deferred_tools:
+        if self.tool_loading_policy == "api" and definition.name in self.deferred_tools:
             tool["defer_loading"] = True
         return tool
 

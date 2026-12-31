@@ -18,9 +18,9 @@ uv run examples/probe.py --env default direct --temperature 0 --repeat 2 --json 
 ```
 
 With no arguments the CLI runs all probes on `LLM_ENV` or the default connection.
-A full successful pass makes 86 model requests per route per repeat, sequentially.
+A full successful pass makes 97 model requests per route per repeat, sequentially.
 Use `--only` for a smaller run. The text baseline always runs first. Output is
-limited to 2,048 tokens per request unless changed with `--max-tokens`. The six cache
+limited to 2,048 tokens per request unless changed with `--max-tokens`. The eight cache
 probes each send two longer prompts. These are real requests and may incur charges.
 No function handlers are bound or executed.
 See the [Hy4.1-Flash results](results/2026-12-31-hy41-flash.md) for a live
@@ -172,3 +172,11 @@ To add a probe, register a named `Probe` in the relevant group, use
 and add its document and link here. Add offline cases in
 [the synthetic server tests](../../tests/test_evals.py). They run through
 the real client with HTTPX's in-memory transport and require no credentials.
+
+## Client-side tool loading
+
+- [`client_visibility`](client_visibility.md) — Read a client-expanded tool description
+- [`client_call`](client_call.md) — Call a client-expanded tool
+- [`client_types`](client_types.md) — Preserve argument types on a client-expanded call
+- [`client_visibility_cache`](client_visibility_cache.md) — Reuse the prefix while reading a client-expanded description
+- [`client_cache`](client_cache.md) — Reuse the prefix while loading a tool on the client

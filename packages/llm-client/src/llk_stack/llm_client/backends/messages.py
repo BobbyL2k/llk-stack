@@ -11,9 +11,8 @@ from ..profiles.messages import (
     MessageBlocks,
     MessagesProfile,
     MessagesState,
-    ToolReferenceResult,
 )
-from ..tools import ToolCall, ToolDefinition, ToolReply
+from ..tools import ToolCall, ToolDefinition, ToolReferenceResult, ToolReply
 
 
 def _encode(value: object) -> bytes:

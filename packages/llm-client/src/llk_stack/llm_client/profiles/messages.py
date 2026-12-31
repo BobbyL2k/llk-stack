@@ -11,27 +11,10 @@ from ..tools import (
     ToolBlocks,
     ToolCall,
     ToolDefinition,
+    ToolReferenceResult,
     ToolReply,
     ToolResult,
 )
-
-
-@dataclass(frozen=True, slots=True, init=False)
-class ToolReferenceResult(ToolReply):
-    """Answer a discovery call with references to previously declared tools."""
-
-    kind: ClassVar[str] = "messages.tool_reference_result"
-    names: tuple[str, ...]
-
-    def __init__(self, call_id: str, names: Sequence[str]):
-        ToolReply.__init__(self, call_id)
-        if isinstance(names, str) or not isinstance(names, Sequence) or not names:
-            raise ValueError("Expected one or more tool names")
-        if any(not isinstance(n, str) or not n.strip() for n in names):
-            raise ValueError("Invalid tool name")
-        if len(set(names)) != len(names):
-            raise ValueError("Duplicate tool reference")
-        object.__setattr__(self, "names", tuple(names))
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,7 +35,7 @@ class ThinkingPart(ExtensionBlock):
                 raise ValueError("Invalid Messages thinking block")
 
 
-type MessageBlocks = ToolBlocks | ToolReferenceResult | ThinkingPart
+type MessageBlocks = ToolBlocks | ThinkingPart
 
 
 @dataclass(slots=True)
@@ -88,7 +71,6 @@ class MessagesProfile:
                 Text,
                 Thinking,
                 *TOOL_BLOCKS,
-                ToolReferenceResult,
                 ThinkingPart,
             ),
             self._validate_history,

@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from ..core import Block, Instruction, Thinking
-from ..tools import ToolBlocks, ToolCall, ToolDefinition, ToolResult
+from ..tools import ToolBlocks, ToolCall, ToolDefinition, ToolReply
 from ._tool_chat import ToolChatProfile
 from .base import ChatState
 
@@ -22,7 +22,20 @@ class Qwen38FlashNext(ToolChatProfile):
 
     instruction_policy: Literal["strict", "client", "api"] = "strict"
 
+    deferred_tools: frozenset[str] = frozenset()
+    tool_loading_policy: Literal["strict", "client"] = "strict"
+
+    @property
+    def client_deferred(self) -> frozenset[str]:
+        return (
+            self.deferred_tools if self.tool_loading_policy == "client" else frozenset()
+        )
+
     def __post_init__(self):
+        if self.tool_loading_policy not in ("strict", "client"):
+            raise ValueError("Unknown tool loading policy")
+        if self.tool_loading_policy == "strict" and self.deferred_tools:
+            raise ValueError("Choose client loading to defer Qwen tools")
         if self.instruction_policy not in ("strict", "client", "api"):
             raise ValueError("Expected strict, client, or api instruction policy")
         if not isinstance(self.enable_thinking, bool) or not isinstance(
@@ -48,6 +61,7 @@ class Qwen38FlashNext(ToolChatProfile):
     def validate_append(
         self, state: ChatState[ToolBlocks], blocks: Sequence[Block | ToolBlocks]
     ) -> None:
+        state.catalog.validate(blocks, self.client_deferred)
         previous = state.trailing
         first = not state.messages
         definitions_open = not state.messages or (
@@ -65,25 +79,37 @@ class Qwen38FlashNext(ToolChatProfile):
                 )
             if (
                 pending
-                and not isinstance(block, ToolResult)
+                and not isinstance(block, ToolReply)
+                and not (
+                    isinstance(block, ToolDefinition)
+                    and block.name in self.client_deferred
+                )
                 and not (isinstance(previous, ToolCall) and isinstance(block, ToolCall))
             ):
                 raise ValueError("Resolve pending tool calls before continuing")
             if isinstance(block, ToolDefinition):
-                if not definitions_open:
+                if not definitions_open and block.name not in self.client_deferred:
                     raise ValueError("Qwen requires upfront tool definitions")
-                if block.name in names or block.name in state.tools:
+                if (
+                    block.name in names
+                    or block.name in state.tools
+                    or block.name in state.catalog.definitions
+                ):
                     raise ValueError(f"Duplicate tool definition: {block.name}")
                 names.add(block.name)
                 continue
             if isinstance(block, ToolCall):
-                if block.name not in names and block.name not in state.tools:
+                if (
+                    block.name not in names
+                    and block.name not in state.tools
+                    and block.name not in state.catalog.definitions
+                ):
                     raise ValueError(f"Undeclared tool: {block.name}")
                 if block.id in ids or block.id in state.call_ids:
                     raise ValueError(f"Duplicate tool call ID: {block.id}")
                 ids.add(block.id)
                 pending.add(block.id)
-            elif isinstance(block, ToolResult):
+            elif isinstance(block, ToolReply):
                 if block.call_id not in pending:
                     raise ValueError(
                         f"Unknown or resolved tool call ID: {block.call_id}"

@@ -11,6 +11,100 @@ code excerpts separate when they come from different lines. Distinguish
 reference rendering, hosted API guarantees, and local observations. Keep
 older entries when later versions change behavior.
 
+## Client-side tool loading on Basalt
+
+**Local probes · Retrieved 2026-12-31 UTC · Basalt v0.12.0 and Bifrost v1.6.6**
+
+[Per-trial results, seeds and input counters](evals/results/2026-12-31-client-discovery.md)
+cover three models, two APIs, two routes and two trials per configuration.
+The [client probes](../src/llk_stack/llm_client/evals/client_tools.py)
+sent bare declarations in ordinary results. Verbatim selected lines from
+Hy4.1-Flash direct Chat Completions (seed 222894676790730) follow.
+
+```text
+client_call                      not_observed    0/2  call expanded function
+client_types                     not_observed    0/2  call expanded function
+client_visibility_cache          supported       2/2  reasoning_content
+client_cache                     inconclusive    0/2  reuse prefix on discovered call (insufficient evidence)
+```
+
+A diagnostic replay of Muse direct Chat Completions (seed 100270578988686)
+classified the returned name, whether the call ID equalled the search ID,
+whether the arguments matched, and the argument value types. Both trials
+returned the same diagnostic line.
+
+```text
+diagnostic: [('repeat-search', False, False, [])]
+```
+
+Repeated search is consistent with [Q1b](#qwen-on-basalt-messages).
+The [Basalt grammar switch](https://github.com/jesdga95/basalt/blob/v0.12.0/serve/api/grammar.py#L37-L39)
+reads `return enabled or _strict(raw_tools) or _strict(tools)` (local source
+inspected 2026-12-31 UTC). These observations cannot establish the running
+server's grammar setting. The [Messages comparison](CAPABILITIES.md#local-basalt-deployments)
+provides separate evidence for native references.
+
+### Can a request disable tool grammar?
+
+**Basalt v0.12.0 · Local checkout `09a63c28` · Inspected and tested 2026-12-31 UTC**
+
+No. [Chat Completions](https://github.com/jesdga95/basalt/blob/v0.12.0/serve/handler_chat.py#L51-L53)
+and [Responses](https://github.com/jesdga95/basalt/blob/v0.12.0/serve/handler_chat.py#L234-L239)
+both call [the same service method](https://github.com/jesdga95/basalt/blob/v0.12.0/serve/service_load.py#L317-L321).
+Its return statement when the engine supports grammar is
+
+```text
+return grammar_spec(self.grammar, tools, tool_choice, raw_tools, response_format, parallel)
+```
+
+The [enablement rule](https://github.com/jesdga95/basalt/blob/v0.12.0/serve/api/grammar.py#L38-L40)
+quoted above allows a strict function to turn grammar on. Setting
+`strict: false` cannot turn it off. The [request grammar field](https://github.com/jesdga95/basalt/blob/v0.12.0/serve/handler_raw.py#L82-L115)
+expects GBNF text. Its conflict check reads
+
+```text
+raise ValueError("grammar, grammar_schema: a request cannot hold both tools and a grammar")
+```
+
+I sent requests to Basalt's [loopback mock fixture](https://github.com/jesdga95/basalt/blob/v0.12.0/serve/tests/test_grammar.py#L30-L55)
+with one ordinary `search_tools` function. The following verbatim output
+shows API, service grammar setting, then six cases in order — unchanged,
+function `strict: false`, function `strict: true`, request `grammar: false`,
+request `grammar: null`, and `tool_choice: "none"`. Each value records the
+engine's grammar kind, an absent key, or an HTTP rejection.
+
+```text
+RESULT chat on tools tools tools HTTP400 tools absent
+RESULT responses on tools tools tools HTTP400 tools absent
+RESULT chat off absent absent tools HTTP400 absent absent
+RESULT responses off absent absent tools HTTP400 absent absent
+```
+
+With raw GBNF enabled, both APIs still returned 400 for `grammar: false`
+and for an explicit GBNF string alongside the tool. [Choosing none](https://github.com/jesdga95/basalt/blob/v0.12.0/serve/service_prompt.py#L46-L64)
+removes callable tools, so it cannot test invocation. These mock checks
+establish request handling only. They do not identify the live setting
+or prove why the model repeated search.
+
+For a controlled live comparison, set `"grammar": false` on one
+[model entry](https://github.com/jesdga95/basalt/blob/v0.12.0/docs/configuration/models.md#L22-L34)
+and restart without a conflicting CLI flag. The documentation states
+“The command line wins for every model.” I verified [configuration parsing](https://github.com/jesdga95/basalt/blob/v0.12.0/serve/config.py#L425-L456)
+with two synthetic entries, the first set to false and the second inheriting
+true. Verbatim output follows.
+
+```text
+config-only False True
+--grammar True True
+--no-grammar False False
+```
+
+The [discovery probes](evals/results/2026-12-31-client-discovery.md#reproduction)
+omit `strict`. Run direct first to isolate the model setting. The
+[status field](https://github.com/jesdga95/basalt/blob/v0.12.0/serve/service_status.py#L345-L346)
+`"constrained_decoding": bool(self.grammar_engine)` reports engine capability
+and cannot confirm the service default.
+
 ## Prompt layout and model behavior
 
 ### Qwen
@@ -30,6 +124,55 @@ the first message, and the later position guard.
 ```
 
 > System message must be at the beginning.
+
+#### Qwen on Basalt Messages
+
+**Q1a · Basalt v0.12.0, local checkout `09a63c28` · Inspected and rendered 2026-12-31 UTC**
+
+Q1 describes the template's tool list. On direct Messages, the
+[adapter](https://github.com/jesdga95/basalt/blob/v0.12.0/serve/frontend.py#L810-L862)
+separates eager and deferred definitions. Its contract says
+“The grammar and reply parser take every tool.” The
+[prompt renderer](https://github.com/jesdga95/basalt/blob/v0.12.0/serve/service_prompt.py#L172-L173)
+selects the initial declarations with `tools = tools.eager`.
+The adapter resolves each reference against this request's deferred
+definitions and [appends a tool message](https://github.com/jesdga95/basalt/blob/v0.12.0/serve/frontend.py#L897-L912).
+Keep supplying the schema for [subsequent replays](https://github.com/jesdga95/basalt/blob/v0.12.0/docs/api.md#L24-L28).
+
+I rendered a synthetic search with the [Qwen renderer](https://github.com/jesdga95/basalt/blob/v0.12.0/serve/models/qwen.py#L11-L19)
+and the [bundled fallback template](https://github.com/jesdga95/basalt/blob/v0.12.0/serve/chat_template.jinja#L163-L165).
+The [server prefers the model pack's template](https://github.com/jesdga95/basalt/blob/v0.12.0/serve/server.py#L500-L503).
+This offline check compared strings. The [live Qwen trials](#qwen38-flash-next-on-basalt-v0120)
+separately verified exact calls and reported cache reads. Verbatim offline output follows.
+
+```text
+unchanged_initial True starts_with_initial True marker_before 0 marker_after 1
+<tool_response>
+[{"name": "lookup", "description": "SECRET_MARKER", "parameters": {}}]
+</tool_response>
+```
+
+**Q1b · Client-side discovery · Basalt v0.12.0 inspected and tested offline 2026-12-31 UTC**
+
+I supplied only `search_tools` to the Qwen non-streaming parser and fed it
+a fabricated, well-formed call to `lookup`. The [parser](https://github.com/jesdga95/basalt/blob/v0.12.0/serve/output_parser.py#L807-L818)
+uses `self.schemas.get(name)` and emitted the call. With the same catalog,
+the [enabled grammar](https://github.com/jesdga95/basalt/blob/v0.12.0/serve/api/grammar.py#L75-L91)
+uses `calls = [_as_function(t) for t in tools]`. Verbatim output below
+lists parsed call names followed by grammar function names.
+
+```text
+['lookup']
+['search_tools']
+```
+
+Parsing an injected call does not establish that constrained generation
+can produce it. H10 also found that Hy4.1 could read a JSON schema in
+a Chat Completions result yet repeated search when asked to invoke it.
+The [fixed dispatcher](evals/messages/dispatch_cache.md) was tested on
+Messages. Its use on Chat Completions and Responses remains a proposal.
+
+#### Qwen4 encoder
 
 **Q2 · [Qwen4-35B-A3B Python encoder, revision c93e56b](https://huggingface.co/Qwen/Qwen4-35B-A3B/blob/c93e56b88723044caa5fb44d752795e41f7a0cc8/encoding_qwen4.py#L492-L514) · Retrieved 2026-12-31**
 

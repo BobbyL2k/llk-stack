@@ -16,9 +16,9 @@ uv run examples/probe.py --transport responses --env default direct --temperatur
 uv run examples/probe.py --transport responses --env default direct --temperature 0 --repeat 2 --json responses.json --markdown responses.md
 ```
 
-All 60 probes use real `Responses` sessions and the same deterministic
+All 65 probes use real `Responses` sessions and the same deterministic
 scoring and reports as the [Chat Completions probes](../README.md). A fully
-successful pass sends 139 sequential model requests per route per repeat.
+successful pass sends 150 sequential model requests per route per repeat.
 These calls can incur charges. The text baseline always runs first.
 All inputs are synthetic and the suite never executes a function.
 
@@ -149,3 +149,11 @@ async def survey(url: str, model: str, key: str):
 Choose a distinct cache namespace per route and transport. Use a fresh seed
 for cold cache measurements. The [offline tests](../../../tests/test_response_evals.py)
 cover the native wire shapes and simulate lost fields.
+
+## Client-side tool loading
+
+- [`client_visibility`](../client_visibility.md) — Read a client-expanded tool description
+- [`client_call`](../client_call.md) — Call a client-expanded tool
+- [`client_types`](../client_types.md) — Preserve argument types on a client-expanded call
+- [`client_visibility_cache`](../client_visibility_cache.md) — Reuse the prefix while reading a client-expanded description
+- [`client_cache`](../client_cache.md) — Reuse the prefix while loading a tool on the client

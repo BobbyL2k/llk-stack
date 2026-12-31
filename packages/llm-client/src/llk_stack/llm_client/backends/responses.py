@@ -7,13 +7,14 @@ from dataclasses import dataclass, field
 import httpx
 
 from ..core import Block, BlockSet, Client, Result, Usage
+from ..profiles._discovery import Catalog
 from ..profiles.responses import (
     ResponseBlocks,
     ResponsesProfile,
     ResponsesState,
     _channels,
 )
-from ..tools import ToolCall, ToolDefinition, ToolResult
+from ..tools import ToolCall, ToolDefinition, ToolReferenceResult, ToolReply
 
 
 def _encode(value: dict) -> bytes:
@@ -74,6 +75,7 @@ class Responses(Client[ResponsesState, ResponseBlocks]):
         return ResponsesState(
             items=state.items.copy(),
             tools=state.tools.copy(),
+            catalog=state.catalog.fork(),
             defined=state.defined.copy(),
             call_ids=state.call_ids.copy(),
             pending=state.pending.copy(),
@@ -87,16 +89,27 @@ class Responses(Client[ResponsesState, ResponseBlocks]):
         self.block_set.validate_types(blocks)
         self._profile.validate_append(state, blocks)
         items = []
+        deferred = self._profile.client_deferred
+        staged = Catalog() if deferred else None
         tools = {}
         for block in blocks:
             if isinstance(block, ToolDefinition):
+                if staged is not None and block.name in deferred:
+                    staged.register(block)
+                    continue
                 tool = self._profile.upfront_tool(block)
                 if tool is not None:
                     tools[block.name] = _encode(tool)
                     continue
+            if isinstance(block, ToolReferenceResult):
+                if staged is None:
+                    raise ValueError("Tool references require client-deferred tools")
+                block = state.catalog.expand(block, staged)
             items.append(
                 _encode(self._profile.prepare_item(self._profile.encode(block)))
             )
+        if staged is not None:
+            state.catalog.commit(staged)
         state.tools.update(tools)
         self._extend(state, items, blocks)
         return state
@@ -114,7 +127,7 @@ class Responses(Client[ResponsesState, ResponseBlocks]):
             elif isinstance(block, ToolCall):
                 state.call_ids.add(block.id)
                 state.pending.add(block.id)
-            elif isinstance(block, ToolResult):
+            elif isinstance(block, ToolReply):
                 state.pending.discard(block.call_id)
 
     def trim_state(
@@ -122,13 +135,20 @@ class Responses(Client[ResponsesState, ResponseBlocks]):
     ) -> ResponsesState:
         # A trimmed branch must not reference server-side history containing the suffix.
         retained = blocks[:n]
-        names = [
-            b.name
-            for b in retained
-            if isinstance(b, ToolDefinition) and b.name in state.tools
-        ]
-        new = ResponsesState(tools={name: state.tools[name] for name in names})
-        self._extend(new, state.items[: n - len(names)], retained)
+        new = ResponsesState()
+        for block in retained:
+            if isinstance(block, ToolDefinition):
+                name = block.name
+                if name in state.tools:
+                    new.tools[name] = state.tools[name]
+                elif name in state.catalog.definitions:
+                    new.catalog.definitions[name] = state.catalog.definitions[name]
+            elif isinstance(block, ToolReferenceResult):
+                new.catalog.loaded.update(block.names)
+        # Both eager and hidden declarations occupy zero input items. Keep
+        # original generated items (including server IDs) for the surviving prefix.
+        count = n - len(new.tools) - len(new.catalog.definitions)
+        self._extend(new, state.items[:count], retained)
         return new
 
     async def generate(

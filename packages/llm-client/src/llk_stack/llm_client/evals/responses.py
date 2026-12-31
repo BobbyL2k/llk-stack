@@ -11,6 +11,7 @@ from ..profiles.probe import SearchOutput
 from ..profiles.probe_responses import ResponsesProbeProfile, SearchCall
 from ..tools import ToolDefinition, ToolResult
 from .cache import CACHE, _history, _hit, tool_cache
+from .client_tools import CLIENT_TOOLS
 from .context import BASELINE, CONTEXT, user
 from .reasoning import reasoning, replay
 from .responses_placement import PLACEMENT
@@ -287,6 +288,7 @@ PROBES = (
         "Limit a parallel request to a single call",
         single_call_mode,
     ),
+    *CLIENT_TOOLS,
 )
 
 
