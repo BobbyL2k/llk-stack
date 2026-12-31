@@ -56,7 +56,7 @@ how the profile handles developer instructions and later system instructions.
 
 Both permissive policies preserve the original instruction in the ledger.
 
-The Qwen profile supports [manual tool calls](TOOLS.md). It renders upfront
+The Qwen profile supports [manual and automatic tool calls](TOOLS.md). It renders upfront
 definitions in declaration order and rejects late definitions. Adjacent
 thinking, optional model text, and calls form a single assistant message.
 Each result is a separate tool message with its matching call ID.

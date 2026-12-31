@@ -10,7 +10,7 @@ context or invalidating the cached prefix.
 
 Run `uv run examples/tool_calling.py` from the package directory with
 `.env` configured. The [example](../examples/tool_calling.py) calls a local
-inventory function. The client never executes a handler.
+inventory function. In manual mode the caller executes every handler.
 
 Import `ToolDefinition`, `ToolCall`, and `ToolResult` from
 `llk_stack.llm_client.tools`. Their shared union is `ToolBlocks`. Append
@@ -43,10 +43,14 @@ arrive in any order. Generation stays blocked until every ID has a result.
 To restore across processes, import `TOOL_BLOCKS` from the same module and
 use `Ledger.from_bytes(data, extensions=TOOL_BLOCKS)` before binding the ledger.
 
-## Proposed automatic invocation
+## Automatic invocation
 
-The remaining examples describe a future API. `ToolSet` and `session.run`
-are not implemented.
+Run `uv run examples/tool_calling_auto.py` to have the session invoke the
+inventory lookup and continue to the answer. Import `ToolSet` and
+`ToolExecutionError` from `llk_stack.llm_client.tools`. A handler receives
+one dictionary of arguments and returns text directly or asynchronously.
+Encode structured results as JSON text. The optional output schema is
+metadata only.
 
 ### Declare once, bind selectively
 
@@ -60,7 +64,12 @@ profile can preserve their position. Binding a handler never adds a definition.
 session.append(stock_definition, price_definition)
 session.append(Text("user", "Can I buy two of A, and at what price?"))
 
+
 # Both tools are visible. Only the stock lookup may run automatically.
+def lookup_stock(args: dict) -> str:
+    return str(stock(args["sku"]))
+
+
 bindings = ToolSet({stock_definition.name: lookup_stock})
 run = await session.run(bindings, max_steps=8)
 
@@ -71,9 +80,11 @@ if run.pending_calls:
 ```
 
 Bindings are scoped to the run. They can be reused across sessions and are
-never serialized. Validate each requested name and its arguments against
-the active definition before dispatch. A missing handler means manual work.
-An undeclared name or invalid arguments must never trigger a handler.
+never serialized. Before dispatch the library checks the tool name and
+validates arguments against the ledger definition using JSON Schema
+Draft 2020-12 with remote retrieval disabled. Bind only trusted definitions
+and enforce application permissions inside the handler. A missing handler
+means manual work.
 
 ## Search results and portability
 
@@ -94,9 +105,17 @@ the shared abstraction cannot express. No returned schema binds a handler.
 - `await session.run(bindings, max_steps=8)` first resolves outstanding calls,
   then generates as needed. It stops on a final answer, manual work, a
   failure, or the model-call limit. The result exposes the stop reason,
-  pending calls, and the generations made during this run.
+  pending calls, and the generations made during this run. `run.steps`
+  counts model generations toward `max_steps`. Tool executions cost no
+  steps. Each call to `session.run()` starts at zero.
 
-## A mixed turn
+## Hybrid invocation with one step budget
+
+Run `uv run examples/tool_calling_hybrid.py --max-steps 4` to try the
+[hybrid example](../examples/tool_calling_hybrid.py). The caller binds stock
+and supplies a synthetic price manually. One generation can request both
+tools. With `--max-steps 1` the caller can still record both results, but
+there is no budget left to generate a final answer.
 
 ```text
 Model         ToolCall #1 price(A)       manual
@@ -108,18 +127,37 @@ Model         "Yes. Two cost $10."
 ```
 
 ```python
-# After the caller obtains the price for the outstanding call
-(price_call,) = run.pending_calls
-session.append(ToolResult(call_id=price_call.id, content="$5"))
-run = await session.run(bindings, max_steps=8)
+remaining = 4
+while remaining > 0:
+    run = await session.run(bindings, max_steps=remaining)
+    remaining -= run.steps
+    if run.stop_reason != "manual":
+        break
+    for call in run.pending_calls:
+        if call.name != "price" or call.arguments != {"sku": "A"}:
+            raise ValueError("Unexpected price request")
+        session.append(ToolResult(call.id, "$5"))
 ```
+
+If manual work spans requests, save `remaining` alongside the ledger.
+The budget belongs to the caller and resets only when the caller chooses.
 
 Match results by call ID, never by tool name or position. Record completion
 order in the ledger. An adapter can render results in request order if needed.
 Block generation until every call is resolved. Reject duplicate and unknown
 result IDs. Restoring a snapshot with result #2 must leave only #1 pending.
 
-Start with sequential dispatch of independent bound calls. Record each
-success immediately. If a handler fails after a possible side effect, pause
-for caller reconciliation before retrying. A ledger alone cannot guarantee
-exactly-once execution across a crash.
+The loop runs handlers sequentially and appends each success immediately.
+Synchronous handlers run on the event loop. Use async handlers for I/O.
+
+| `run.stop_reason` | Meaning |
+| --- | --- |
+| `complete` | The last generation requested no tools. Inspect `run.generations[-1].finish_reason` for the provider's stop reason. |
+| `manual` | Unbound calls remain. A run that starts with pending work may have zero generations. |
+| `limit` | The last permitted generation requested tools. Bound results are recorded. Call `run` again to continue. |
+
+Validation or handler failure raises `ToolExecutionError`. Its `call` is
+still pending and the original exception is available as `__cause__`.
+Check for side effects before resuming. A new run with the same binding
+will retry the pending call. Append a reconciled result manually to skip
+that retry. Cancellation also leaves unfinished calls pending.

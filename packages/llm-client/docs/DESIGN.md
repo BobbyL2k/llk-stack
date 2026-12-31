@@ -5,7 +5,7 @@ it when you need to save, edit, or move it.**
 
 See [Provider integrations and profiles](PROVIDERS.md) for client setup,
 model-specific behavior, and examples of native state. The [tool calling
-guide](TOOLS.md) covers manual invocation and proposed automation. See [tool definitions
+guide](TOOLS.md) covers manual and automatic invocation. See [tool definitions
 across providers](TOOL_DEFINITIONS.md) for schemas, ordering, and late loading.
 Compare [model and provider capabilities](CAPABILITIES.md).
 See the [research appendix](RESEARCH.md) for dated source excerpts.

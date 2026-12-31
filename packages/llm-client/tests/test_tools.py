@@ -14,7 +14,9 @@ from llk_stack.llm_client.tools import (
     ToolBlocks,
     ToolCall,
     ToolDefinition,
+    ToolExecutionError,
     ToolResult,
+    ToolSet,
 )
 
 STOCK = ToolDefinition("stock", "Inventory", {"type": "object"}, {"type": "integer"})
@@ -208,3 +210,147 @@ def test_invalid_arguments_dont_commit(args):
             assert session.export() == before
 
     asyncio.run(run())
+
+
+def test_run_mixed_calls_and_resume():
+    requests = []
+
+    def respond(request):
+        requests.append(json.loads(request.content))
+        if len(requests) == 1:
+            price = call("p", "{}")
+            price["function"]["name"] = "price"
+            return reply("tool_calls", tool_calls=[price, call("s", '{"sku":"A"}')])
+        return reply(content="In stock")
+
+    async def scenario():
+        async with client(respond) as backend:
+            session = backend.session()
+            session.append(STOCK, PRICE, USER)
+
+            async def lookup(args):
+                with pytest.raises(RuntimeError):
+                    session.append(ToolResult("s", "wrong"))
+                assert args == {"sku": "A"}
+                return "12"
+
+            bindings = ToolSet({"stock": lookup})
+            run = await session.run(bindings, max_output_tokens=128)
+            assert run.stop_reason == "manual"
+            assert run.steps == 1
+            assert (
+                run.pending_calls
+                == session.pending_calls
+                == (ToolCall("p", "price", {}),)
+            )
+            assert session.blocks[-1] == ToolResult("s", "12")
+            paused = await session.run(bindings)
+            assert paused.steps == 0
+            assert paused.pending_calls == run.pending_calls
+            session.append(ToolResult("p", "$5"))
+            resumed = await session.run(bindings)
+            assert resumed.steps == 1
+            assert resumed.stop_reason == "complete"
+            assert resumed.generations[-1].text == "In stock"
+            assert len(requests) == 2
+
+    asyncio.run(scenario())
+
+
+def test_run_auto_limit_and_continue():
+    replies = iter(
+        [reply("tool_calls", tool_calls=[call("a", "{}")]), reply(content="12")]
+    )
+
+    async def scenario():
+        async with client(lambda _: next(replies)) as backend:
+            session = backend.session()
+            session.append(STOCK, USER)
+            bindings = ToolSet({"stock": lambda args: "12"})
+            with pytest.raises(ValueError):
+                await session.run(bindings, max_steps=0)
+            limited = await session.run(bindings, max_steps=1)
+            assert limited.steps == 1
+            assert limited.stop_reason == "limit"
+            assert not session.pending_calls
+            assert session.blocks[-1] == ToolResult("a", "12")
+            assert (await session.run(bindings)).generations[-1].text == "12"
+
+    asyncio.run(scenario())
+
+
+def test_run_rejects_invalid_arguments_before_dispatch():
+    seen = []
+
+    async def scenario():
+        async with client(lambda _: pytest.fail("unexpected generation")) as backend:
+            session = backend.session()
+            stock = ToolDefinition(
+                "stock",
+                "Inventory",
+                {"required": ["sku"], "properties": {"sku": {"type": "string"}}},
+            )
+            session.append(stock, USER, ToolCall("a", "stock", {"sku": 1}))
+
+            def lookup(args):
+                seen.append(args)
+                return "0"
+
+            with pytest.raises(ToolExecutionError) as exc:
+                await session.run(ToolSet({"stock": lookup}))
+            assert not seen
+            assert session.pending_calls == (exc.value.call,)
+
+    asyncio.run(scenario())
+
+
+def test_run_failure_preserves_success_and_allows_manual_recovery():
+    async def scenario():
+        async with client(lambda _: reply(content="done")) as backend:
+            session = backend.session()
+            session.append(
+                STOCK,
+                USER,
+                ToolCall("a", "stock", {}),
+                ToolCall("b", "stock", {"fail": True}),
+            )
+
+            def lookup(args):
+                if args:
+                    raise RuntimeError("timeout")
+                return "12"
+
+            with pytest.raises(ToolExecutionError) as exc:
+                await session.run(ToolSet({"stock": lookup}))
+            assert isinstance(exc.value.__cause__, RuntimeError)
+            assert session.blocks[-1] == ToolResult("a", "12")
+            assert session.pending_calls == (ToolCall("b", "stock", {"fail": True}),)
+            session.append(ToolResult("b", "unavailable"))
+            assert (await session.generate()).text == "done"
+
+    asyncio.run(scenario())
+
+
+def test_auto_continues_across_multiple_generations():
+    replies = iter(
+        [
+            reply("tool_calls", tool_calls=[call("a", "{}")]),
+            reply("tool_calls", tool_calls=[call("b", "{}")]),
+            reply(content="done"),
+        ]
+    )
+
+    async def scenario():
+        async with client(lambda _: next(replies)) as backend:
+            session = backend.session()
+            session.append(STOCK, USER)
+            run = await session.run(ToolSet({"stock": lambda args: "12"}), max_steps=3)
+            assert run.stop_reason == "complete"
+            assert run.steps == 3
+            assert run.generations[-1].text == "done"
+            assert [b.call_id for b in session.blocks if isinstance(b, ToolResult)] == [
+                "a",
+                "b",
+            ]
+
+    asyncio.run(scenario())

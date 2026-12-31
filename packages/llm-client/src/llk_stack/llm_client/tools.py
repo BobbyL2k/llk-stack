@@ -1,6 +1,7 @@
 """Shared tool blocks. Schemas and arguments are copied at the JSON boundary."""
 
 import json
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import ClassVar
 
@@ -98,3 +99,45 @@ class ToolResult(ExtensionBlock):
 
 type ToolBlocks = ToolDefinition | ToolCall | ToolResult
 TOOL_BLOCKS = (ToolDefinition, ToolCall, ToolResult)
+
+
+type Handler = Callable[[dict], str | Awaitable[str]]
+
+
+class ToolExecutionError(Exception):
+    """The call is still pending. Check for side effects before retrying."""
+
+    def __init__(self, call: ToolCall):
+        self.call = call
+        super().__init__(f"Failed to fulfill {call.name} ({call.id})")
+
+
+class ToolSet:
+    """Application-owned handlers. No bindings are stored in the ledger."""
+
+    def __init__(self, handlers: Mapping[str, Handler]):
+        self._handlers = dict(handlers)
+
+    async def invoke(
+        self, call: ToolCall, definition: ToolDefinition | None
+    ) -> ToolResult | None:
+        if definition is None or definition.name != call.name:
+            raise ValueError(f"Undeclared tool {call.name}")
+        handler = self._handlers.get(call.name)
+        if handler is None:
+            return None
+
+        from jsonschema import Draft202012Validator
+        from referencing import Registry
+
+        try:
+            args = call.arguments
+            schema = definition.input_schema
+            Draft202012Validator.check_schema(schema)
+            Draft202012Validator(schema, registry=Registry()).validate(args)
+            content = handler(args)
+            if not isinstance(content, str):
+                content = await content
+            return ToolResult(call.id, content)
+        except Exception as exc:
+            raise ToolExecutionError(call) from exc

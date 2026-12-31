@@ -15,7 +15,7 @@ from typing import (
 )
 
 if TYPE_CHECKING:
-    from .tools import ToolCall
+    from .tools import ToolCall, ToolSet
 
 
 @dataclass(frozen=True, slots=True)
@@ -192,6 +192,18 @@ class Result[B: ExtensionBlock = Never]:
         return "".join(b.text for b in self.blocks if isinstance(b, Text))
 
 
+@dataclass(frozen=True, slots=True)
+class RunResult[B: ExtensionBlock = Never]:
+    stop_reason: Literal["complete", "manual", "limit"]
+    pending_calls: tuple[ToolCall, ...]
+    generations: tuple[Result[B], ...]
+
+    @property
+    def steps(self) -> int:
+        """Model generations counted toward max_steps in this run."""
+        return len(self.generations)
+
+
 class Client[P, B: ExtensionBlock = Never](ABC):
     """P is the native session state. B covers shared feature or model-specific blocks.
 
@@ -281,6 +293,9 @@ class Session[P, B: ExtensionBlock = Never]:
 
     def append(self, *blocks: Block | B) -> None:
         self._check_idle()
+        self._append(blocks)
+
+    def _append(self, blocks: Sequence[Block | B]) -> None:
         if blocks:
             self._state = self._client.append(self._state, blocks)
             self._blocks.extend(blocks)
@@ -310,16 +325,61 @@ class Session[P, B: ExtensionBlock = Never]:
 
     async def generate(self, *, max_output_tokens: int | None = None) -> Result[B]:
         self._check_idle()
+        self._busy = True
+        try:
+            return await self._generate(max_output_tokens)
+        finally:
+            self._busy = False
+
+    async def _generate(self, max_output_tokens: int | None) -> Result[B]:
         if not self._blocks:
             raise ValueError("Empty context")
         if max_output_tokens is not None and max_output_tokens <= 0:
             raise ValueError("Expected a positive token limit")
+        result, self._state = await self._client.generate(
+            self._state, max_output_tokens
+        )
+        self._blocks.extend(result.blocks)
+        return result
+
+    async def run(
+        self,
+        bindings: ToolSet,
+        *,
+        max_steps: int = 8,
+        max_output_tokens: int | None = None,
+    ) -> RunResult[B]:
+        """Resolve pending calls first. Each step permits one new generation."""
+        from .tools import ToolDefinition
+
+        self._check_idle()
+        if not isinstance(max_steps, int) or max_steps <= 0:
+            raise ValueError("Expected a positive step limit")
+        if max_output_tokens is not None and max_output_tokens <= 0:
+            raise ValueError("Expected a positive token limit")
+
+        generations: list[Result[B]] = []
+        definitions = {b.name: b for b in self._blocks if isinstance(b, ToolDefinition)}
+        calls = self.pending_calls
         self._busy = True
         try:
-            result, self._state = await self._client.generate(
-                self._state, max_output_tokens
-            )
-            self._blocks.extend(result.blocks)
-            return result
+            while True:
+                manual: list[ToolCall] = []
+                for call in calls:
+                    result = await bindings.invoke(call, definitions.get(call.name))
+                    if result is None:
+                        manual.append(call)
+                        continue
+                    # The profile checks that this session accepts the result block.
+                    self._append((cast(B, result),))
+                if manual:
+                    return RunResult("manual", tuple(manual), tuple(generations))
+                if len(generations) >= max_steps:
+                    return RunResult("limit", (), tuple(generations))
+                generation = await self._generate(max_output_tokens)
+                generations.append(generation)
+                calls = generation.calls
+                if not calls:
+                    return RunResult("complete", (), tuple(generations))
         finally:
             self._busy = False
