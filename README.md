@@ -77,3 +77,11 @@ that point outside the skills directory.
 After editing shared skills, run `make skills-import` and review `git status --short -- .agents/skills/`.
 Run `make skills-export` to share repository updates with the parent workspace.
 Neither command stages or commits changes.
+
+## Contributions
+
+We do not accept contributions to this repository. Feel free to fork it.
+
+## License
+
+LLK Stack is licensed under the [Apache License, Version 2.0](LICENSE).
