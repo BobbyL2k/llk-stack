@@ -1,20 +1,28 @@
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
-from ..core import Block, Text, Thinking
+from ..core import Block, Instruction, Text, Thinking
 from .base import ChatProfile, ChatState
 
 
 @dataclass(frozen=True)
 class Qwen38FlashNext(ChatProfile):
-    """Qwen3.8-Flash-Next on servers accepting chat_template_kwargs."""
+    """Qwen3.8-Flash-Next on servers accepting chat_template_kwargs.
+
+    Unsupported instructions are rejected by default. "client" lowers them
+    to user messages in place. "api" delegates role handling to the server.
+    """
 
     enable_thinking: bool = True
     preserve_thinking: bool = True
     reasoning_effort: Literal["low", "medium", "xhigh"] | None = None
 
+    instruction_policy: Literal["strict", "client", "api"] = "strict"
+
     def __post_init__(self):
+        if self.instruction_policy not in ("strict", "client", "api"):
+            raise ValueError("Expected strict, client, or api instruction policy")
         if not isinstance(self.enable_thinking, bool) or not isinstance(
             self.preserve_thinking, bool
         ):
@@ -43,6 +51,25 @@ class Qwen38FlashNext(ChatProfile):
     def can_extend(self, block: Block) -> bool:
         return isinstance(block, Thinking)
 
+    def validate_append(self, state: ChatState, blocks: Sequence[Block]) -> None:
+        pending = isinstance(state.trailing, Thinking)
+        for index, block in enumerate(blocks):
+            if pending and not (isinstance(block, Text) and block.source == "model"):
+                raise ValueError(
+                    "A Qwen Thinking block must be followed by model text."
+                )
+            pending = isinstance(block, Thinking)
+            first = not state.messages and index == 0
+            if (
+                self.instruction_policy == "strict"
+                and isinstance(block, Instruction)
+                and _unsupported(block, first)
+            ):
+                raise ValueError(
+                    f"Unsupported Qwen {block.source} instruction. Only a single "
+                    "initial system instruction is allowed in strict mode."
+                )
+
     def validate_generation(self, state: ChatState) -> None:
         if state.trailing is not None and state.trailing.kind == Thinking.kind:
             raise ValueError(
@@ -50,10 +77,14 @@ class Qwen38FlashNext(ChatProfile):
                 "or trim the block before generating."
             )
 
-    def messages(self, blocks: Iterable[Block]) -> Iterator[dict]:
+    def messages(
+        self, blocks: Iterable[Block], *, at_start: bool = True
+    ) -> Iterator[dict]:
         """Pair reasoning with the following answer in a single assistant message."""
         pending = None
         for block in blocks:
+            first = at_start
+            at_start = False
             if pending is not None:
                 if isinstance(block, Text) and block.source == "model":
                     pending["content"] = block.text
@@ -69,6 +100,17 @@ class Qwen38FlashNext(ChatProfile):
                     "reasoning_content": block.text,
                 }
             else:
-                yield self.encode(block)
+                message = self.encode(block)
+                if (
+                    self.instruction_policy == "client"
+                    and isinstance(block, Instruction)
+                    and _unsupported(block, first)
+                ):
+                    message["role"] = "user"
+                yield message
         if pending is not None:
             yield pending
+
+
+def _unsupported(block: Instruction, first: bool) -> bool:
+    return block.source == "developer" or not first

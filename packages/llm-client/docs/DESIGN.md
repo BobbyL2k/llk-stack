@@ -3,6 +3,9 @@
 **Build a conversation once. Extend it cheaply on the same backend. Export
 it when you need to save, edit, or move it.**
 
+See [Provider integrations and profiles](PROVIDERS.md) for client setup,
+model-specific behavior, and examples of native state.
+
 ## 1. One history, two representations
 
 The application works with a stateful **Session**. It behaves like a ledger
@@ -16,8 +19,8 @@ model's output to that same conversation.
 - **Session** owns one conversation's current ledger and reusable native
   state, such as SDK objects, encoded fragments, or a continuation handle.
   The adapter chooses the representation that fits its backend.
-- **Client** is the abstract base for providers. Concrete clients such as
-  `ChatCompletion` own connections and create independent sessions.
+- **Client** is the abstract base for providers. Concrete clients own
+  connections and create independent sessions.
 
 Keeping shared resources separate lets callers fork a conversation without
 copying a connection pool or sharing mutable history across requests.
@@ -46,44 +49,39 @@ Proposed async Python API. The session is the only object the conversation
 loop needs. Appending prepares local state. Only generation invokes the model.
 
 ```python
-from llk_stack.llm_client.backends.chat_completion import ChatCompletion
-from llk_stack.llm_client.core import Instruction, Ledger, Text
+from llk_stack.llm_client.core import Client, Instruction, Ledger, Text
 
 
-async def review(url: str, model: str, key: str, patch: str) -> bytes:
-    async with ChatCompletion(base_url=url, model=model, api_key=key) as client:
-        session = client.session()
-        session.append(
-            Instruction(source="developer", text="Review for correctness."),
-            Text(source="user", text=patch),
-        )
-        first = await session.generate(max_output_tokens=800)
-        print(first.text)
-
-        branch = session.fork()
-        branch.append(Text(source="user", text="Suggest a fix."))
-        await branch.generate()
-
-        session.append(Text(source="user", text="Which test catches it?"))
-        second = await session.generate()
-        print(second.text)
-        return session.export().to_bytes()
+async def review(client: Client, patch: str) -> bytes:
+    session = client.session()
+    session.append(
+        Instruction(source="system", text="Review for correctness."),
+        Text(source="user", text=patch),
+    )
+    first = await session.generate(max_output_tokens=800)
+    print(first.text)
+    branch = session.fork()
+    branch.append(Text(source="user", text="Suggest a fix."))
+    await branch.generate()
+    session.append(Text(source="user", text="Which test catches it?"))
+    second = await session.generate()
+    print(second.text)
+    return session.export().to_bytes()
 ```
 
 The saved conversation contains the test discussion. The proposed fix
 belongs only to the branch. Each successful call commits its ordered
 output blocks once. The result exposes those blocks, display text, finish
-reason, usage, and diagnostics. Callers should never reappend the result.
+reason, and usage. Callers should never reappend the result.
 
 ### Resume on another backend
 
 ```python
-async def resume(data: bytes, url: str, model: str, key: str) -> str:
+async def resume(client: Client, data: bytes) -> str:
     history = Ledger.from_bytes(data)
-    async with ChatCompletion(base_url=url, model=model, api_key=key) as client:
-        session = client.session(history)
-        session.append(Text(source="user", text="Write that test."))
-        return (await session.generate()).text
+    session = client.session(history)
+    session.append(Text(source="user", text="Write that test."))
+    return (await session.generate()).text
 ```
 
 Binding prepares the imported history once for the new backend. In memory,
@@ -94,16 +92,9 @@ pass `session.export()` directly to another client without serializing it.
 ## 3. Updating native state
 
 In `Client[P]` and `Session[P]`, `P` represents the entire native state of
-one session. Only the provider knows how blocks map to it. ChatCompletion
-keeps encoded messages. [Google Gen AI](https://googleapis.github.io/python-genai/)
-can group several parts into one content object. [OpenAI Responses](https://developers.openai.com/api/docs/guides/conversation-state/)
-can continue from a response ID plus pending inputs.
-
-ChatCompletion profiles define request options and message conversion.
-Select `Qwen38FlashNext()` explicitly for [Qwen3.8-Flash-Next](https://huggingface.co/Qwen/Qwen3.8-Flash-Next).
-It stores returned reasoning as a `Thinking` block and pairs it with the
-answer in one assistant message on replay. Serialized ledgers include
-thinking even though `result.text` only displays the answer.
+one session. The provider controls how it groups blocks and updates state.
+A profile can adapt the request to a model's conventions while preserving
+the original ledger. See [provider examples](PROVIDERS.md).
 
 ### Example with a long document
 
@@ -114,14 +105,13 @@ thinking even though `result.text` only displays the answer.
    endpoint groups adjacent blocks into messages, rebuild just the affected
    final group. Avoid walking the whole ledger to find what changed.
 3. **Fork.** Call `branch = session.fork()` before asking a different
-   question. Both sessions share the client. ChatCompletion copies the
-   two lists of references and reuses immutable blocks and encoded bytes.
+   question. Both sessions share the client and isolate subsequent writes.
    Either session can continue independently once the fork returns.
 4. **Trim.** Save `n = len(session.blocks)` before a batch of appends or a
    generation. The read-only view stays live, while n records the count.
    Call `session.trim(n)` to keep the first n ledger blocks. By default,
-   the provider rebuilds state from that prefix. ChatCompletion discards
-   the suffix directly when each block maps to a separate message.
+   the provider rebuilds state from that prefix. It can instead discard the
+   suffix directly when the retained prefix is still valid.
 5. **Rewrite.** Edit a snapshot with `ledger.replace(start, stop, blocks)`
    and bind the result to a new session. A full rebuild is acceptable here.
    Validate references so edits cannot leave a result without its call.
@@ -151,18 +141,8 @@ does not guarantee that every backend can resume it.
 
 ## 4. Backend choices and cache behavior
 
-Choose the integration by how the model is served. Keep the SDK optional
-and its types private to the adapter.
-
-- **Managed APIs.** Prefer official SDKs for authentication, signing, and
-  streaming. Retain reusable request objects where safe. Accept a caller's
-  SDK client for custom configuration. Its creator owns shutdown.
-- **Self-hosted servers.** Use direct HTTP for a documented protocol when
-  the SDK adds little. Cache encoded fragments when the wire format allows.
-  If the server applies a chat template, send structured input. If it expects
-  a prompt, the adapter applies the matching template once.
-- **Local runtimes.** Call the runtime directly. Retain token buffers or
-  checkpoints when the runtime exposes them and supports safe reuse.
+Choose the integration by how the model is served. The
+[provider guide](PROVIDERS.md) covers SDK, HTTP, and local runtime options.
 
 ### Two separate performance goals
 
@@ -175,7 +155,7 @@ the client omit earlier context safely.
 **Model work.** Preserve the longest semantically valid input prefix for KV
 cache reuse. Keep rendering deterministic. A late instruction or new tool
 definition may force an upfront field to change. Report the affected boundary
-when known. Reject changes that would alter scope. A reused SDK object says
+when known. Require explicit opt-in for changes in scope. A reused SDK object says
 nothing about a cache hit on the server.
 
 ### First implementation and validation

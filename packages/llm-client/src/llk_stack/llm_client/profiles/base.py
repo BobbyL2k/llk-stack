@@ -1,4 +1,4 @@
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 
 from ..core import Block, Instruction, Text
@@ -25,6 +25,9 @@ class ChatProfile:
         """Whether another append may complete this trailing block's message."""
         return False
 
+    def validate_append(self, state: ChatState, blocks: Sequence[Block]) -> None:
+        """Check the incoming batch before conversion without changing state."""
+
     def validate_generation(self, state: ChatState) -> None:
         """Raise ValueError for invalid generation boundaries without modifying state."""
 
@@ -34,6 +37,8 @@ class ChatProfile:
         role = "assistant" if block.source == "model" else block.source
         return {"role": role, "content": block.text}
 
-    def messages(self, blocks: Iterable[Block]) -> Iterator[dict]:
+    def messages(
+        self, blocks: Iterable[Block], *, at_start: bool = True
+    ) -> Iterator[dict]:
         for block in blocks:
             yield self.encode(block)

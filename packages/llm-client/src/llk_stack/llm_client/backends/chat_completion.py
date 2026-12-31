@@ -46,12 +46,14 @@ class ChatCompletion(Client[ChatState]):
     def append(self, state: ChatState, blocks: Sequence[Block]) -> ChatState:
         if not blocks:
             return state
+        self._profile.validate_append(state, blocks)
         # Re-render only an unfinished final message and the new batch.
         tail = () if state.trailing is None else (state.trailing,)
-        messages = self._profile.messages(chain(tail, blocks))
+        start = len(state.messages) - len(tail)
+        messages = self._profile.messages(chain(tail, blocks), at_start=start == 0)
         encoded = [json.dumps(m, ensure_ascii=False).encode() for m in messages]
         trailing = blocks[-1] if self._profile.can_extend(blocks[-1]) else None
-        state.messages[len(state.messages) - len(tail) :] = encoded
+        state.messages[start:] = encoded
         state.trailing = trailing
         return state
 
