@@ -89,6 +89,50 @@ async def reference_visibility(t: Trial, *, client: bool = False) -> None:
     )
 
 
+def late_result(*, client: bool) -> Probe:
+    """Test the discovery round trip independently of cache instrumentation."""
+
+    async def run(t: Trial) -> None:
+        tool = _lookup(t)
+        key, token = parcel_argument(t)
+        profile = (
+            t.profile(
+                tool_loading_policy="client", deferred_tools=frozenset({tool.name})
+            )
+            if client
+            else t.profile(late_tools="defer")
+        )
+        async with t.open_client(profile) as api:
+            session = api.session()
+            session.append(_FIND, _PROMPT)
+            search = await t.check(
+                "request discovery", session, calls({_FIND.name: {}}), control=True
+            )
+            call_id = search.calls[0].id
+            session.append(tool, ToolReferenceResult(call_id, (tool.name,)))
+            expected = calls({tool.name: {key: token}})
+            lookup = await t.check(
+                "call the late lookup",
+                session,
+                lambda a: bool(expected(a)) and a.calls[0].id != call_id,
+            )
+            code = t.marker("shipment")
+            session.append(ToolResult(lookup.calls[0].id, code))
+            await t.check("return the late lookup result", session, exact(code))
+
+    if client:
+        return Probe(
+            "client_result",
+            "Complete a real lookup with a client-expanded definition",
+            run,
+        )
+    return Probe(
+        "reference_late_result",
+        "Complete a real lookup first declared after search",
+        run,
+    )
+
+
 def parcel(t: Trial) -> ToolDefinition:
     key, value = parcel_argument(t)
     return ToolDefinition(

@@ -31,8 +31,9 @@ for a manual discovery call followed by an automatically bound stock lookup.
 Use a route with verified deferred loading. On a gateway that exposes stock
 early the example can stop at the discovery guard.
 
-The [capability probes](evals/README.md) use a configurable `ProbeProfile`.
-Run `uv run examples/probe.py --env default direct` for a paired comparison.
+The [capability probes](evals/README.md) use a separate probe profile per transport.
+Run `uv run examples/probe.py --tune --env default direct` for a paired
+comparison with [copyable profile settings](PROFILES.md) for each route.
 For the [Responses suite](evals/responses/README.md), run
 `uv run examples/probe.py --transport responses --env default direct`.
 The debugger prompts for the transport and one connection. Select

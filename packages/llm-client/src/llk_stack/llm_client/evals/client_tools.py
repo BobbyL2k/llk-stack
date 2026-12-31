@@ -9,6 +9,7 @@ from .tools import (
     _QUESTION,
     _lookup,
     calls,
+    late_result,
     parcel_argument,
     reference_visibility,
 )
@@ -112,6 +113,7 @@ async def visibility_cache(t: Trial) -> None:
 CLIENT_TOOLS = (
     Probe("client_visibility", "Read a client-expanded tool description", visibility),
     Probe("client_call", "Call a client-expanded tool", invoke),
+    late_result(client=True),
     Probe("client_types", "Preserve argument types on a client-expanded call", types),
     Probe(
         "client_visibility_cache",

@@ -22,6 +22,9 @@ def discovery(body, cache):
         if last.get("role") == "tool"
         else None
     )
+    final = last.get("call_id" if responses else "tool_call_id", "").startswith(
+        "lookup_"
+    )
     read = read and output is not None
     if output and output.startswith("["):
         functions.extend(json.loads(output))
@@ -34,6 +37,9 @@ def discovery(body, cache):
         token = match[1]
         for key in lookup["parameters"]["required"]:
             args[key] = {"count": 7, "active": True, "code": "007"}.get(key, token)
+    if final:
+        read = True
+        token = output
     name = lookup["name"] if lookup else "search_tools"
     prefix = json.dumps(history[0])
     cached = 1400 if cache is not None and prefix in cache else 0

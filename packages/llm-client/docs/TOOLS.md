@@ -62,7 +62,8 @@ failed both trials. For that deployment, declare known functions upfront.
 
 ## Client-side tool loading
 
-Chat Completions with Qwen and Responses support the same opt-in conversion.
+`ChatCompletionProfile`, `Qwen38FlashNext` and `ResponsesProfile` support
+the same opt-in conversion. The [probe CLI](PROFILES.md) can recommend it.
 Keep the search function eager. Select the names to hide on the profile.
 
 ```python
@@ -91,7 +92,8 @@ tools. Production profiles reject calls to hidden tools until referenced.
 Binding and authorization remain separate. Servers that constrain calls to
 top-level names can still read the schema and then repeat search. Test
 [visibility](evals/client_visibility.md), [invocation](evals/client_call.md),
-[argument types](evals/client_types.md), [read cache](evals/client_visibility_cache.md)
+[argument types](evals/client_types.md), [round trip](evals/client_result.md),
+[read cache](evals/client_visibility_cache.md)
 and [call cache](evals/client_cache.md) separately. The
 [Basalt tests](evals/results/2026-12-31-client-discovery.md) verified
 cached reads but no successful invocation with this conversion.

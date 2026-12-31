@@ -10,7 +10,8 @@ across providers](TOOL_DEFINITIONS.md) for schemas, ordering, and late loading.
 See [example connections](CONNECTIONS.md) for local setup.
 Compare [model and provider capabilities](CAPABILITIES.md) or
 probe [Chat Completions](evals/README.md), [Responses](evals/responses/README.md)
-or [Messages](evals/messages/README.md).
+or [Messages](evals/messages/README.md) and
+[configure a route from the results](PROFILES.md).
 See the [research appendix](RESEARCH.md) for dated source excerpts.
 
 ## 1. One history, two representations

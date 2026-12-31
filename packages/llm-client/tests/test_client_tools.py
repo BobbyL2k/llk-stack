@@ -9,6 +9,7 @@ import pytest
 from llk_stack.llm_client.backends.chat_completion import ChatCompletion
 from llk_stack.llm_client.backends.responses import Responses
 from llk_stack.llm_client.core import Ledger, Text
+from llk_stack.llm_client.profiles.chat_completion import ChatCompletionProfile
 from llk_stack.llm_client.profiles.messages import MessagesProfile
 from llk_stack.llm_client.profiles.qwen import Qwen38FlashNext
 from llk_stack.llm_client.profiles.responses import ResponsesProfile
@@ -34,7 +35,7 @@ REF = ToolReferenceResult(CALL.id, ("stock",))
 LOOKUP = ToolCall("next", "stock", {})
 
 
-@pytest.fixture(params=[Qwen38FlashNext, ResponsesProfile])
+@pytest.fixture(params=[ChatCompletionProfile, Qwen38FlashNext, ResponsesProfile])
 def profile(request):
     return request.param(tool_loading_policy="client", deferred_tools=HIDDEN)
 
@@ -172,6 +173,7 @@ def test_invalid_reference_is_atomic(profile):
     [
         ("client_visibility", "drop", "not_observed"),
         ("client_call", "drop", "not_observed"),
+        ("client_result", "drop", "not_observed"),
         ("client_types", "coerce", "not_observed"),
         ("client_cache", "drop", "inconclusive"),
         ("client_cache", "cold", "not_observed"),

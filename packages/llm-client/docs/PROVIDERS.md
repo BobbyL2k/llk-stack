@@ -28,6 +28,24 @@ The [local example](../examples/local.py) also demonstrates saving and
 restoring a conversation. Without an explicit profile, the generic
 chat profile handles text and instructions and omits reasoning on decode.
 
+### Configurable Chat profile
+
+Use [`ChatCompletionProfile`](../src/llk_stack/llm_client/profiles/chat_completion.py)
+for a deployment with its own mix of behaviors. The [probe CLI](PROFILES.md)
+suggests constructor arguments for this profile, `ResponsesProfile` or
+`MessagesProfile`. Keep a configuration per route without subclassing.
+
+- `reasoning_field` selects `reasoning_content` or `reasoning` for replay.
+  The default `None` retains decoded thinking in the ledger only.
+- `instruction_policy` defaults to `"strict"`, allowing a single initial
+  system message. `"client"` converts other instructions to user text on
+  the wire. `"api"` forwards the original roles. Both preserve the ledger.
+- Tools are declared upfront by default. With `tool_loading_policy="client"`,
+  `deferred_tools` selects names for [client expansion](TOOLS.md#client-side-tool-loading).
+  The profile validates pending calls, result IDs and incomplete thinking.
+- `request_options` adds deployment-specific options. Model, messages, tools,
+  streaming and token limits belong to the backend.
+
 ### Configurable probe profile
 
 The [evaluation suite](evals/README.md) uses [ProbeProfile](../src/llk_stack/llm_client/profiles/probe.py)

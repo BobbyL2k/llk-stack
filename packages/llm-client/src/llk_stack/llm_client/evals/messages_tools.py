@@ -18,6 +18,7 @@ from .tools import (
     calls,
     function,
     inventory,
+    late_result,
     parcel_argument,
     reference_visibility,
 )
@@ -350,6 +351,7 @@ REFERENCES = (
         reference_selection,
     ),
     discovery("result"),
+    late_result(client=False),
     discovery("cache"),
     discovery("late_cache"),
     discovery("continuation_cache"),

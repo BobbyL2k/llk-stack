@@ -486,7 +486,11 @@ def test_cli_compares_two_connections_without_leaking_values(
     )
     assert "24 |" in matrix.read_text()
     console = capsys.readouterr().out
+    assert report["targets"]["direct"]["profile"]["reasoning_field"] is None
     if offline:
+        assert report["targets"]["default"]["profile"] is None
+        assert "No profile. Resolve the text baseline" in console
+        assert matrix.read_text().count("profile = ChatCompletionProfile(") == 1
         assert payloads["default"] == payloads["direct"][:2]
         assert report["targets"]["default"]["findings"][-1]["status"] == "skipped"
         assert "Comparison unavailable" in console

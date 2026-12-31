@@ -18,6 +18,12 @@ from llk_stack.llm_client.backends.chat_completion import ChatCompletion
 from llk_stack.llm_client.backends.messages import Messages
 from llk_stack.llm_client.backends.responses import Responses
 from llk_stack.llm_client.evals import chat_completion, messages, responses
+from llk_stack.llm_client.evals.catalog import assessment
+from llk_stack.llm_client.evals.recommend import (
+    profile_example,
+    recommend,
+    tuning_probes,
+)
 from llk_stack.llm_client.evals.runner import (
     DEFAULT_MAX_TOKENS,
     Finding,
@@ -289,19 +295,41 @@ def write_matrix(path: Path, report: dict) -> None:
             lines.extend(["", f"**Different verdicts** · {names}"])
         else:
             lines.extend(["", "All routes returned the same verdicts."])
+    suggestions = {name: t for name, t in routes.items() if "profile" in t}
+    if suggestions:
+        guide = quote(os.path.relpath(docs.parent / "PROFILES.md", path.parent))
+        lines.extend(
+            [
+                "",
+                "## Suggested profiles",
+                "",
+                f"Review the [selection rules]({guide}) before applying settings.",
+            ]
+        )
+    for route, target in suggestions.items():
+        lines.extend(["", f"### `{route}`", ""])
+        if target["profile"] is not None:
+            lines.extend(
+                ["```python", profile_example(transport, target["profile"]), "```", ""]
+            )
+        lines.extend(f"- {note}" for note in target["profile_notes"])
+    catalog = links if transport == "chat_completion" else f"{links}/{transport}"
     lines.extend(
         [
             "",
             "## Probe results",
             "",
-            "| Probe | " + " | ".join(routes) + " |",
-            "| --- " * (len(routes) + 1) + "|",
+            f"[Evidence strength]({catalog}/README.md#probe-catalog) describes what a pass would establish.",
+            "",
+            "| Probe | Strength | " + " | ".join(routes) + " | Scope if supported |",
+            "| --- " * (len(routes) + 3) + "|",
         ]
     )
     notes = []
     for row in zip(*(target["findings"] for target in routes.values()), strict=True):
         name = row[0]["probe"]
-        cells = [probe_link(name)]
+        scope = assessment(transport, name)
+        cells = [probe_link(name), scope.strength]
         for route, finding in zip(routes, row, strict=True):
             attempts = finding["attempts"]
             failed = [
@@ -314,6 +342,9 @@ def write_matrix(path: Path, report: dict) -> None:
                 notes.append(
                     f"- `{route}` · `{name}` · " + ", ".join(dict.fromkeys(failed))
                 )
+        cells.append(
+            scope.limit if any(f["status"] == Status.SUPPORTED for f in row) else "—"
+        )
         lines.append("| " + " | ".join(cells) + " |")
     lines.extend(token_table(routes))
     lines.extend(placement_table(routes))
@@ -398,9 +429,24 @@ async def run(args: argparse.Namespace) -> int:
         )
         counts = Counter(r.status for r in results)
         print("  ".join(f"{n} {status}" for status, n in counts.items()))
+        suggestion = recommend(args.transport, results)
+        print(f"\nSuggested profile for {name}")
+        if suggestion.settings is not None:
+            print(profile_example(args.transport, suggestion.settings))
+        for note in suggestion.notes:
+            print(f"- {note}")
         report["targets"][name] = {
             "model": settings["MODEL_ID"],
-            "findings": [{**asdict(r), "status": r.status} for r in results],
+            "profile": suggestion.settings,
+            "profile_notes": suggestion.notes,
+            "findings": [
+                {
+                    **asdict(r),
+                    "status": r.status,
+                    **assessment(args.transport, r.probe)._asdict(),
+                }
+                for r in results
+            ],
         }
         failed |= results[0].status != Status.SUPPORTED or any(
             a.status == Status.ERROR for r in results for a in r.attempts
@@ -434,7 +480,7 @@ def main():
     parser.add_argument(
         "--list",
         action="store_true",
-        help="List probes without reading credentials or making requests.",
+        help="List probes and evidence strength without credentials or requests.",
     )
     parser.add_argument(
         "--env",
@@ -459,7 +505,13 @@ def main():
         metavar="ENV",
         help="Messages connections that use Bifrost's /anthropic integration.",
     )
-    parser.add_argument(
+    subset = parser.add_mutually_exclusive_group()
+    subset.add_argument(
+        "--tune",
+        action="store_true",
+        help="Run focused profile checks without cache or storage tests. Defaults to two trials.",
+    )
+    subset.add_argument(
         "--only",
         nargs="+",
         default=[],
@@ -469,8 +521,7 @@ def main():
     parser.add_argument(
         "--repeat",
         type=int,
-        default=1,
-        help="Trials per probe, each with fresh markers.",
+        help="Trials per probe with fresh markers. Default 1, or 2 with --tune.",
     )
     parser.add_argument(
         "--max-tokens",
@@ -490,15 +541,22 @@ def main():
         help="Reuse markers from a previous run.",
     )
     parser.add_argument(
-        "--json", type=Path, metavar="FILE", help="Save a sanitized JSON report."
+        "--json",
+        type=Path,
+        metavar="FILE",
+        help="Save findings and suggested production profile arguments by route.",
     )
     parser.add_argument(
         "--markdown",
         type=Path,
         metavar="FILE",
-        help="Save a Markdown matrix linked to the probe documents.",
+        help="Save the comparison table and copyable Python profiles.",
     )
     args = parser.parse_args()
+    if args.repeat is None:
+        args.repeat = 2 if args.tune else 1
+    if args.tune:
+        args.only = tuning_probes(args.transport)
     catalog = CATALOGS[args.transport]
     if args.bifrost and (
         args.transport != "messages" or set(args.bifrost).difference(args.env)
@@ -510,7 +568,8 @@ def main():
         parser.error(str(exc))
     if args.list:
         for p in probes:
-            print(f"{p.name:32} {p.description}")
+            scope = assessment(args.transport, p.name)
+            print(f"{p.name:32} {scope.strength:10} {p.description} — {scope.limit}")
         return
     if args.repeat < 1 or args.max_tokens < 1:
         parser.error("Repeat count and token budget must be positive")
