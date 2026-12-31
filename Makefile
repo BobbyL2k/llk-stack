@@ -4,6 +4,7 @@ check sync check-autofix:
 
 include make/skills.mk
 
+# Make exports WORKTREE=<checkout name> or WORKTREE=all to the generator.
 .PHONY: vscode
 vscode:
 	@uv run --python 3.15 make/vscode.py

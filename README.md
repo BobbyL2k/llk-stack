@@ -40,26 +40,39 @@ The export creates `.agents/skills/` in the parent for agents working across
 checkouts. It requires rsync with `--mkpath` support. You can also create a
 parent `AGENTS.md` for shared workspace guidance. Both live outside Git.
 
-For VS Code, `make -C main vscode` runs the generator through uv and creates two files:
+For initial setup, `make -C main vscode` requires Git's primary checkout in
+`main/` so it skips direct clones. Once the parent contains
+`llk-stack.code-workspace`, run the target from any sibling worktree.
+
+| Command | Packages and tools shown as workspace folders |
+| --- | --- |
+| `make vscode` | Current worktree |
+| `make vscode WORKTREE=example` | The `example/` worktree, selected by directory name |
+| `make vscode WORKTREE=all` | All sibling worktrees |
 
 - Open `llk-stack.code-workspace` to see folders grouped by worktree, starting
-  with `main/`. Each group lists the directories under `packages/` alphabetically
-  (for example, `main / llm-client`), followed by the worktree root. The shared
-  parent folder comes last. The workspace hides the duplicate `packages/`
-  folder under each checkout. Opening a checkout directly still shows it.
+  with `main/`. Each selected worktree lists packages (for example,
+  `main / llm-client`) and then tools, sorted alphabetically within each
+  directory, before its root. All worktree roots stay visible, followed by
+  the shared parent folder.
+- Each checkout's Git-ignored `.vscode/settings.json` excludes `packages/*`
+  and `tools/*`. Both directories stay visible with their contents hidden,
+  even when opening that checkout directly. Individual package and tool roots
+  in the workspace keep their own settings.
 - The parent's `.vscode/settings.json` hides duplicate checkout entries in
   Explorer under the parent folder only. Opening the parent directory directly
   also hides those checkouts.
 
-Rerun the target after adding or removing packages or worktrees. It replaces the workspace
-folder list and refreshes the checkout exclusions in `files.exclude` while
-preserving unrelated settings. Both files must use plain JSON.
+Rerun the target after adding or removing packages, tools, or worktrees. It
+replaces the workspace folder list and refreshes the checkout exclusions in
+`files.exclude` while preserving unrelated settings. All generated files must
+use plain JSON.
 
 From `llk-stack/`, create a sibling worktree on a new branch and check it.
 
 ```sh
 git -C main worktree add -b feature/example ../example
-make -C main vscode
+make -C example vscode
 make -C example check
 ```
 
