@@ -5,7 +5,7 @@ import json
 from ..core import Instruction, Text
 from ..profiles.probe import SearchOutput
 from ..tools import ToolCall, ToolDefinition, ToolResult
-from .cache import _counters, _history
+from .cache import _history, _placement, _reuse
 from .context import user
 from .runner import Answer, Probe, Trial, exact
 from .tools import CALL, function, parcel, parcel_call
@@ -13,19 +13,6 @@ from .tools import CALL, function, parcel, parcel_call
 _SEARCH = function("search_tools", "Discover a parcel lookup function.")
 _FIND = user("Search for the parcel lookup function.")
 _OPTIONS = {"reasoning": {"effort": "none"}}
-
-
-def _reuse(first: Answer, second: Answer) -> bool | None:
-    """Demand a clear hit or miss on a long, initially cold prefix."""
-    counters = _counters(first, second)
-    if counters is None:
-        return None
-    size, prior, count = counters
-    if size < 1024 or prior > size * 0.2:
-        return None
-    if count <= size * 0.2:
-        return False
-    return True if count >= size * 0.8 else None
 
 
 async def hoist_cache(t: Trial) -> None:
@@ -68,22 +55,10 @@ async def hoist_cache(t: Trial) -> None:
                 follow.append(_FIND, ToolCall("find", _SEARCH.name, {}), found)
             follow.append(CALL)
 
-            def check(
-                answer: Answer, *, cold=cold, name=name, search=search
-            ) -> bool | None:
+            def check(answer: Answer, *, cold=cold, name=name) -> bool | None:
                 if not expected(answer):
                     return None
-                hit = _reuse(cold, answer)
-                if hit is None:
-                    return None
-                if not search:
-                    return hit == (name == "stable")
-                hits[name] = hit
-                if name != "match":
-                    return True
-                if hits["decoy"] or hits["absent"] == hit:
-                    return None
-                return hit
+                return _placement(name, cold, answer, hits, expected="match")
 
             await t.check(f"reuse {name}", follow, check, control=not search)
 
@@ -168,7 +143,8 @@ async def schema_copies(t: Trial) -> None:
     counts: dict[str, list[int]] = {}
     for padding in (0, 256):
         tool = function(
-            "lookup_" + t.marker("name").lower(),
+            # Keep the two-copy control warm only within this route and trial.
+            "lookup_" + t.marker(f"cost/{t.cache_namespace}").lower(),
             "Read a parcel."
             + " spare" * padding
             + f" The secret parcel label is {code}.",
@@ -204,6 +180,7 @@ async def schema_copies(t: Trial) -> None:
                 profile=profile,
                 control=not native,
                 check=measure,
+                text_markers=(code,),
             )
 
 

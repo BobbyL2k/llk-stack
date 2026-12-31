@@ -1,4 +1,4 @@
-"""Inspect Chat Completions or Responses via LLM client sessions. Run with uv run examples/probe.py."""
+"""Inspect Chat Completions, Responses or Messages via LLM client sessions."""
 
 import argparse
 import asyncio
@@ -12,11 +12,12 @@ from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import quote
 
-from _connection import connection
+from _connection import connection, messages_base_url
 
 from llk_stack.llm_client.backends.chat_completion import ChatCompletion
+from llk_stack.llm_client.backends.messages import Messages
 from llk_stack.llm_client.backends.responses import Responses
-from llk_stack.llm_client.evals import chat_completion, responses
+from llk_stack.llm_client.evals import chat_completion, messages, responses
 from llk_stack.llm_client.evals.runner import (
     DEFAULT_MAX_TOKENS,
     Finding,
@@ -24,7 +25,14 @@ from llk_stack.llm_client.evals.runner import (
     evaluate,
 )
 from llk_stack.llm_client.profiles.probe import ProbeProfile
+from llk_stack.llm_client.profiles.probe_messages import MessagesProbeProfile
 from llk_stack.llm_client.profiles.probe_responses import ResponsesProbeProfile
+
+CATALOGS = {
+    "chat_completion": chat_completion,
+    "responses": responses,
+    "messages": messages,
+}
 
 
 def progress(finding: Finding) -> None:
@@ -43,6 +51,10 @@ def progress(finding: Finding) -> None:
             detail = "only the matching upfront definition reused the search prefix"
         elif finding.probe == "search_schema_copies":
             detail = "search matched the two-copy control"
+        elif finding.probe == "reference_prefix_cache":
+            detail = "only the prefix without the lookup matched the reference"
+        elif finding.probe == "reference_cost":
+            detail = "description growth matched one copy on load and zero before"
         elif finding.probe == "late_system_user_cache":
             detail = "late system and user turns reused each other's prefix"
     passed = len(finding.attempts) - len(failed)
@@ -83,7 +95,7 @@ def placement_table(routes: dict) -> list[str]:
                 "Cached/input tokens for each prime → follow-up. The last two cases "
                 "change only the late role, in opposite directions."
             )
-        elif name == "search_hoist_cache":
+        elif name in ("search_hoist_cache", "reference_prefix_cache"):
             labels = ("stable", "changed", "absent", "decoy", "match")
             title = "Search prefix comparison"
             description = (
@@ -96,6 +108,13 @@ def placement_table(routes: dict) -> list[str]:
             description = (
                 "Cached/input tokens for short → padded descriptions, with the change in input tokens in parentheses. "
                 "Compare native search with the explicit one-copy and two-copy controls."
+            )
+        elif name == "reference_cost":
+            labels = ("eager", "hidden", "loaded")
+            title = "Deferred description cost"
+            description = (
+                "Cached/input tokens for short → padded descriptions, with the change in input tokens in parentheses. "
+                "Compare an eager definition, a deferred definition with a plain name and a tool reference."
             )
         else:
             continue
@@ -129,7 +148,7 @@ def placement_table(routes: dict) -> list[str]:
                         )
                     cell = f"{_tokens(a)} → {_tokens(b)}"
                     if (
-                        name == "search_schema_copies"
+                        name in ("search_schema_copies", "reference_cost")
                         and a.get("prompt_tokens")
                         and b.get("prompt_tokens")
                     ):
@@ -144,7 +163,11 @@ def token_table(routes: dict) -> list[str]:
     rows = []
     for row in zip(*(route["findings"] for route in routes.values()), strict=True):
         name = row[0]["probe"]
-        if name in ("search_hoist_cache", "late_system_user_cache"):
+        if name in (
+            "search_hoist_cache",
+            "reference_prefix_cache",
+            "late_system_user_cache",
+        ):
             continue
         if name not in {"output_limit", "output_budget"} and not name.endswith(
             "_cache"
@@ -156,7 +179,11 @@ def token_table(routes: dict) -> list[str]:
             cells = [f"`{name}`", str(index)]
             for attempt in attempts:
                 steps = attempt["evidence"]
-                if len(steps) < 2 or steps[-1]["control"]:
+                if (
+                    len(steps) < 2
+                    or steps[-1]["control"]
+                    or (name == "reference_cache" and len(steps) < 4)
+                ):
                     cells.append("—")
                 elif name.endswith("_cache"):
                     cells.append(" → ".join(_tokens(x) for x in steps[-2:]))
@@ -193,15 +220,15 @@ def failure_note(attempt: dict) -> str:
 def write_matrix(path: Path, report: dict) -> None:
     docs = Path(__file__).resolve().parents[1] / "docs" / "evals"
     links = quote(os.path.relpath(docs, path.parent))
-    is_responses = report["transport"] == "responses"
-    title = "Responses" if is_responses else "Chat Completions"
+    transport = report["transport"]
+    title = {
+        "chat_completion": "Chat Completions",
+        "responses": "Responses",
+        "messages": "Messages",
+    }[transport]
 
     def probe_link(name: str) -> str:
-        subdir = (
-            "responses/"
-            if is_responses and (docs / "responses" / f"{name}.md").is_file()
-            else ""
-        )
+        subdir = f"{transport}/" if (docs / transport / f"{name}.md").is_file() else ""
         return f"[`{name}`]({links}/{subdir}{name}.md)"
 
     routes = report["targets"]
@@ -297,9 +324,15 @@ def write_matrix(path: Path, report: dict) -> None:
 
 async def run(args: argparse.Namespace) -> int:
     targets = {name: connection(name) for name in args.env}
-    is_responses = args.transport == "responses"
-    probes = (responses if is_responses else chat_completion).select(args.only)
-    evaluator = responses.evaluate if is_responses else evaluate
+    if args.model:
+        for settings in targets.values():
+            settings["MODEL_ID"] = args.model
+    probes = CATALOGS[args.transport].select(args.only)
+    evaluator = {
+        "chat_completion": evaluate,
+        "responses": responses.evaluate,
+        "messages": messages.evaluate,
+    }[args.transport]
     report = {
         "version": 1,
         "transport": args.transport,
@@ -316,7 +349,9 @@ async def run(args: argparse.Namespace) -> int:
         print(f"\n{name} ({settings['MODEL_ID']})", flush=True)
 
         def open_client(
-            profile: ProbeProfile | ResponsesProbeProfile, settings=settings
+            profile: ProbeProfile | ResponsesProbeProfile | MessagesProbeProfile,
+            settings=settings,
+            bifrost=name in args.bifrost,
         ):
             if args.temperature is not None:
                 profile = replace(
@@ -326,18 +361,28 @@ async def run(args: argparse.Namespace) -> int:
                         **profile.request_options,
                     },
                 )
+            if isinstance(profile, MessagesProbeProfile):
+                return Messages(
+                    base_url=messages_base_url(settings["BASE_URL"], bifrost=bifrost),
+                    model=settings["MODEL_ID"],
+                    api_key=settings["API_KEY"],
+                    profile=profile,
+                    timeout=args.timeout,
+                )
             if isinstance(profile, ResponsesProbeProfile):
                 return Responses(
                     base_url=settings["BASE_URL"],
                     model=settings["MODEL_ID"],
                     api_key=settings["API_KEY"],
                     profile=profile,
+                    timeout=args.timeout,
                 )
             return ChatCompletion(
                 base_url=settings["BASE_URL"],
                 model=settings["MODEL_ID"],
                 api_key=settings["API_KEY"],
                 profile=profile,
+                timeout=args.timeout,
             )
 
         results = await evaluator(
@@ -346,7 +391,9 @@ async def run(args: argparse.Namespace) -> int:
             seed=args.seed,
             repeat=args.repeat,
             max_tokens=args.max_tokens,
-            cache_namespace=f"responses/{name}" if is_responses else name,
+            cache_namespace=name
+            if args.transport == "chat_completion"
+            else f"{args.transport}/{name}",
             progress=progress,
         )
         counts = Counter(r.status for r in results)
@@ -380,7 +427,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--transport",
-        choices=("chat_completion", "responses"),
+        choices=tuple(CATALOGS),
         default="chat_completion",
         help="Select the HTTP endpoint and matching probe catalog (default %(default)s).",
     )
@@ -394,6 +441,23 @@ def main():
         nargs="+",
         default=[os.getenv("LLM_ENV", "default")],
         help="One or more connection names.",
+    )
+    parser.add_argument(
+        "--model",
+        help="Override the model ID for this run on every selected connection.",
+    )
+    parser.add_argument(
+        "--timeout",
+        type=float,
+        default=120,
+        help="HTTP timeout in seconds. Increase it for cold model loads (default %(default)s).",
+    )
+    parser.add_argument(
+        "--bifrost",
+        nargs="+",
+        default=[],
+        metavar="ENV",
+        help="Messages connections that use Bifrost's /anthropic integration.",
     )
     parser.add_argument(
         "--only",
@@ -435,7 +499,11 @@ def main():
         help="Save a Markdown matrix linked to the probe documents.",
     )
     args = parser.parse_args()
-    catalog = responses if args.transport == "responses" else chat_completion
+    catalog = CATALOGS[args.transport]
+    if args.bifrost and (
+        args.transport != "messages" or set(args.bifrost).difference(args.env)
+    ):
+        parser.error("--bifrost requires selected Messages connection names")
     try:
         probes = catalog.select(args.only)
     except ValueError as exc:
@@ -446,6 +514,10 @@ def main():
         return
     if args.repeat < 1 or args.max_tokens < 1:
         parser.error("Repeat count and token budget must be positive")
+    if args.model is not None and not args.model.strip():
+        parser.error("Expected a model ID")
+    if not math.isfinite(args.timeout) or args.timeout <= 0:
+        parser.error("Timeout must be finite and positive")
     if args.temperature is not None and (
         not math.isfinite(args.temperature) or args.temperature < 0
     ):

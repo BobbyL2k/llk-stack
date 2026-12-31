@@ -26,6 +26,18 @@
       }
     },
     {
+      "name": "Debug llm-client local_messages.py",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/examples/local_messages.py",
+      "cwd": "${workspaceFolder}",
+      "python": "${workspaceFolder}/.venv/bin/python",
+      "console": "integratedTerminal",
+      "env": {
+        "LLM_ENV": "${input:llmMessagesEnv}"
+      }
+    },
+    {
       "name": "Debug llm-client tool_calling.py",
       "type": "debugpy",
       "request": "launch",
@@ -77,10 +89,16 @@
   ],
   "inputs": [
     {
+      "id": "llmMessagesEnv",
+      "type": "promptString",
+      "description": "Native Messages connection with deferred loading",
+      "default": "direct"
+    },
+    {
       "id": "llmTransport",
       "type": "pickString",
       "description": "Which API should the probes use?",
-      "options": ["chat_completion", "responses"],
+      "options": ["chat_completion", "responses", "messages"],
       "default": "chat_completion"
     },
     {

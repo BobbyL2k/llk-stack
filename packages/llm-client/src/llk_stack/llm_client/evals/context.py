@@ -40,7 +40,13 @@ def visibility(
         else:
             instruction = Instruction(role, label)
             blocks = (*previous, instruction) if late else (instruction,)
-        await t.ask(f"read {name} label", *blocks, query, check=exact(code))
+        await t.ask(
+            f"read {name} label",
+            *blocks,
+            query,
+            check=exact(code),
+            text_markers=(code,),
+        )
 
     if role in ("model", "user"):
         return Probe(f"history_{name}", f"Recall a prior {name} message", run)

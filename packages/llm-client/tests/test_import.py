@@ -18,6 +18,8 @@ import llk_stack.llm_client.profiles
 import llk_stack.llm_client.core
 assert "llk_stack.llm_client.backends.chat_completion" not in sys.modules
 assert "llk_stack.llm_client.backends.responses" not in sys.modules
+assert "llk_stack.llm_client.backends.messages" not in sys.modules
+assert "llk_stack.llm_client.profiles.messages" not in sys.modules
 assert "llk_stack.llm_client.profiles.responses" not in sys.modules
 assert "llk_stack.llm_client.profiles.qwen" not in sys.modules
 """,

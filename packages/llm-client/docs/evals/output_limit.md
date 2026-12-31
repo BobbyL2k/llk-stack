@@ -2,7 +2,7 @@
 
 [`output_limit`](README.md) · [Shared verdict rules](README.md#reading-the-results)
 
-Will the route stop at one token via Chat Completions `max_tokens` or
+Will the route stop at one token via Chat Completions or Messages `max_tokens` or
 Responses `max_output_tokens`?
 
 ## Method

@@ -9,7 +9,9 @@ reported input length? This check works without cache telemetry.
 
 Send four short requests and repeat with 256 copies of the word
 `spare` added to the parcel function description. Keep the opaque name,
-label and question fixed. Request `reasoning.effort=none` and require
+label and question fixed within each trial. Vary the lookup name by
+route so a shared engine cannot reuse another route's complete prompts.
+Request `reasoning.effort=none` and require
 the exact label from the description without invoking any tool.
 
 | Case | Request-wide parcel function | Search result |

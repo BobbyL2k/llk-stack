@@ -204,6 +204,92 @@ and add a second copy of the definition in the result. Keep the original
 ledger order even when a route changes the rendered prefix. See the
 [placement comparison](evals/results/2026-12-31-hy41-flash-placement.md).
 
+## Messages
+
+The [Messages client](../src/llk_stack/llm_client/backends/messages.py)
+posts non-streaming requests to `/v1/messages` with `x-api-key` and
+`anthropic-version`. The default version is `2023-06-01` for compatible
+servers. The constructor accepts a version override and a default
+`max_tokens` of 2,048. A per-generation limit takes precedence.
+Use a server root, a base ending in `/v1`, or Bifrost's `/anthropic` base.
+See [connections](CONNECTIONS.md) for the local setup.
+
+```python
+from llk_stack.llm_client.backends.messages import Messages
+from llk_stack.llm_client.core import Instruction, Text
+
+
+async def ask(url: str, model: str, key: str, question: str) -> str:
+    async with Messages(base_url=url, model=model, api_key=key) as client:
+        session = client.session()
+        session.append(Instruction("system", "Be concise."), Text("user", question))
+        return (await session.generate(max_output_tokens=800)).text
+```
+
+The [profile](../src/llk_stack/llm_client/profiles/messages.py) groups
+consecutive parts by role. Initial system text goes into the top-level
+`system` array. A later system message follows a user turn and precedes
+the next assistant turn. Model support varies. Developer instructions
+have no mapping. Adjacent assistant text, thinking and `tool_use` parts
+stay ordered. Corresponding `tool_result` parts begin the next user turn.
+
+Appending validates the whole batch and encodes only new parts. Forks
+share immutable bytes and copy mutable indexes. Trimming rebuilds from the
+retained ledger, including pending call IDs and which tools have loaded.
+Generation requires a user turn, optionally followed by a system message,
+and no pending tool calls. Full native history travels on every request.
+
+### Deferred discovery
+
+Supply `MessagesProfile(deferred_tools=frozenset({"stock"}))` to mark
+the ordinary `stock` definition with `defer_loading: true`. When the
+model calls your search function, append a `ToolReferenceResult` using
+the actual call ID and one or more declared deferred names. The
+[example](../examples/local_messages.py) binds the inventory function
+separately. Unknown names, duplicate calls, references to eager tools
+and attempts to invoke an unloaded tool fail locally.
+
+Definitions go in request-wide `tools` in ledger order. After the first
+conversation message, an explicitly named deferred tool remains deferred.
+For all other late definitions, choose a policy.
+
+| `late_tools` | Effect |
+| --- | --- |
+| `"reject"` (default) | Reject the append before changing the session. |
+| `"defer"` | Permit names unknown at client creation. Supply a reference before invocation. |
+| `"eager"` | Allow the new definition to move into the initial tool list and change the prefix. |
+
+The [Hy4.1 measurements](evals/results/2026-12-31-hy41-flash-messages.md)
+show why reference behavior needs testing for each route.
+Deferral controls prompt placement. An upstream receives the full schema
+whenever it is present in the request.
+
+### Replay and results
+
+Unsigned thinking maps to `Thinking`. A signed or redacted block uses
+`ThinkingPart`, which retains the native payload but stays out of visible
+text. Restore with the same placement profile. For a ledger that uses
+tools and both native extensions, the decoder is explicit.
+
+```python
+from llk_stack.llm_client.core import Ledger
+from llk_stack.llm_client.profiles.messages import ThinkingPart, ToolReferenceResult
+from llk_stack.llm_client.tools import TOOL_BLOCKS
+
+history = Ledger.from_bytes(
+    data, extensions=(*TOOL_BLOCKS, ThinkingPart, ToolReferenceResult)
+)
+session = client.session(history.for_target(client.block_set))
+```
+
+`usage.input_tokens` sums uncached input, cache reads and cache writes.
+`usage.cached_tokens` counts reads only. Missing counters remain unknown.
+The native result also exposes the message ID, stop reason, stop sequence
+and cache creation count. A truncated tool call or unknown output part
+fails before any block is appended or handler runs. Hosted search, media
+and streaming are outside this transport. The [Messages probes](evals/messages/README.md)
+use a separate permissive profile with no handlers.
+
 ## Typed block extensions
 
 A profile can declare `ChatProfile[MyHint]` or a union such as

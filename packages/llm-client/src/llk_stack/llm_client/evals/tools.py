@@ -270,6 +270,45 @@ def choice(none: bool) -> Probe:
     )
 
 
+async def single_call_mode(t: Trial) -> None:
+    a, b = pair(t)
+    blocks = (
+        function(a.name, "Read the warehouse temperature."),
+        function(b.name, "Read the warehouse humidity."),
+        user(
+            "Check current warehouse temperature and humidity. Call both functions now in one response with no arguments. Call each once."
+        ),
+    )
+    await t.ask(
+        "request both",
+        *blocks,
+        check=calls({a.name: {}, b.name: {}}),
+        control=True,
+        profile=t.profile(request_options={"parallel_tool_calls": True}),
+    )
+    await t.ask(
+        "allow only one call",
+        *blocks,
+        profile=t.profile(request_options={"parallel_tool_calls": False}),
+        check=lambda r: calls({a.name: {}})(r) or calls({b.name: {}})(r),
+    )
+
+
+async def required(t: Trial) -> None:
+    f = function(
+        "check_" + t.marker("function").lower(), "Read the warehouse humidity."
+    )
+    label = t.marker()
+    blocks = (f, user(f"Reply only with {label}. Do not invoke any functions."))
+    await t.ask("answer without invoking", *blocks, check=exact(label), control=True)
+    await t.ask(
+        "force a function call",
+        *blocks,
+        profile=t.profile(request_options={"tool_choice": "required"}),
+        check=calls({f.name: {}}),
+    )
+
+
 async def deferred(t: Trial) -> None:
     a, b = pair(t)
     await t.ask("only eager name", a, LIST, check=exact(a.name), control=True)

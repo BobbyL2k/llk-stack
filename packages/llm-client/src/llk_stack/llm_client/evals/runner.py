@@ -8,18 +8,22 @@ from hashlib import sha256
 import httpx
 
 from ..backends.chat_completion import ChatCompletion
+from ..backends.messages import Messages, MessagesResult
 from ..backends.responses import Responses, ResponsesResult
-from ..core import Block, Result, Session
+from ..core import Block, Ledger, Result, Session
 from ..profiles.base import ChatState
+from ..profiles.messages import MessageBlocks, MessagesState
 from ..profiles.probe import ProbeProfile, ReportedThinking
 from ..profiles.responses import ResponseBlocks, ResponsesState
 from ..tools import ToolBlocks
 
-type EvalClient = ChatCompletion[ToolBlocks] | Responses
+type EvalClient = ChatCompletion[ToolBlocks] | Responses | Messages
 type EvalSession = (
-    Session[ChatState[ToolBlocks], ToolBlocks] | Session[ResponsesState, ResponseBlocks]
+    Session[ChatState[ToolBlocks], ToolBlocks]
+    | Session[ResponsesState, ResponseBlocks]
+    | Session[MessagesState, MessageBlocks]
 )
-type Answer = Result[ToolBlocks] | Result[ResponseBlocks]
+type Answer = Result[ToolBlocks] | Result[ResponseBlocks] | Result[MessageBlocks]
 type Check = Callable[[Answer], bool | None]
 
 DEFAULT_MAX_TOKENS = 2048
@@ -74,7 +78,7 @@ class _Stop(Exception):
 
 
 def thinking_field(answer: Answer) -> str | None:
-    if isinstance(answer, ResponsesResult):
+    if isinstance(answer, (ResponsesResult, MessagesResult)):
         return ", ".join(answer.reasoning_fields) or None
     for block in answer.blocks:
         if isinstance(block, ReportedThinking) and block.text.strip():
@@ -106,15 +110,15 @@ class Trial[F]:
     async def ask(
         self,
         step: str,
-        *blocks: Block | ToolBlocks,
+        *blocks: Block | MessageBlocks | ResponseBlocks,
         check: Check,
         profile: F | None = None,
         control: bool = False,
         text_markers: tuple[str, ...] = (),
     ) -> Answer:
         async with self.open_client(profile or self.profile()) as client:
-            session = client.session()
-            session.append(*blocks)
+            history = Ledger(blocks).for_target(client.block_set)
+            session = client.session(history)
             return await self.check(
                 step, session, check, control=control, text_markers=text_markers
             )
@@ -172,15 +176,16 @@ class Trial[F]:
         )
         if not complete:
             raise _Stop(Status.INCONCLUSIVE, f"{step} (incomplete response)")
+        if (
+            not matched
+            and text_markers
+            and not answer.calls
+            and all(marker in answer.text for marker in text_markers)
+        ):
+            step += " (all markers in text, no structured call)"
         if matched is None:
             raise _Stop(Status.INCONCLUSIVE, f"{step} (insufficient evidence)")
         if not matched:
-            if (
-                text_markers
-                and not answer.calls
-                and all(marker in answer.text for marker in text_markers)
-            ):
-                step += " (all markers in text, no structured call)"
             raise _Stop(Status.INCONCLUSIVE if control else Status.NOT_OBSERVED, step)
         return answer
 

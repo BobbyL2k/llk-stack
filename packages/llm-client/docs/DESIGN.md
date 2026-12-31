@@ -1,4 +1,4 @@
-# LLM client design · Draft 7
+# LLM client design · Draft 8
 
 **Build a conversation once. Extend it cheaply on the same backend. Export
 it when you need to save, edit, or move it.**
@@ -9,7 +9,8 @@ guide](TOOLS.md) covers manual and automatic invocation. See [tool definitions
 across providers](TOOL_DEFINITIONS.md) for schemas, ordering, and late loading.
 See [example connections](CONNECTIONS.md) for local setup.
 Compare [model and provider capabilities](CAPABILITIES.md) or
-probe [Chat Completions](evals/README.md) or [Responses](evals/responses/README.md).
+probe [Chat Completions](evals/README.md), [Responses](evals/responses/README.md)
+or [Messages](evals/messages/README.md).
 See the [research appendix](RESEARCH.md) for dated source excerpts.
 
 ## 1. One history, two representations
@@ -170,7 +171,9 @@ nothing about a cache hit on the server.
 
 [ChatCompletion](PROVIDERS.md#chatcompletion) groups blocks into messages.
 [Responses](PROVIDERS.md#responses) retains ordered items and can track a
-server-side parent ID. Both use HTTP. Compare incremental preparation with
+server-side parent ID. [Messages](PROVIDERS.md#messages) groups ordered
+content parts and tracks which deferred tools the harness has exposed.
+All three use HTTP. Compare incremental preparation with
 a fresh render after append, fork and trim. Verify serialization round trips
 and branch isolation for each adapter.
 

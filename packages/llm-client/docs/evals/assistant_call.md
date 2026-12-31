@@ -9,7 +9,8 @@ Can the model read ordinary text and function arguments from a replayed turn?
 Append model text with a batch label, an adjacent ToolCall with a different parcel
 code, then a neutral matching ToolResult. Chat Completions groups the text and
 call in an assistant message. Responses sends consecutive `message` and
-`function_call` items. Ask for the label and argument in that order.
+`function_call` items. Messages groups `text` and `tool_use` in the same
+assistant content array. Ask for the label and argument in that order.
 
 ## Decision
 

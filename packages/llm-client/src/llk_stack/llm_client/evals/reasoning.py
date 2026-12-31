@@ -39,7 +39,12 @@ def reasoning(mode: Literal["default", "effort", "template"]) -> Probe:
 
 def replay(
     key: Literal[
-        "reasoning", "reasoning_content", "content", "summary", "content_only"
+        "reasoning",
+        "reasoning_content",
+        "content",
+        "summary",
+        "content_only",
+        "thinking",
     ],
     *,
     context: Literal["text", "tool", "declared"] = "text",

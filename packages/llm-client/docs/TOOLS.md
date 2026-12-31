@@ -60,6 +60,34 @@ to the route. On [Basalt v0.12.0](CAPABILITIES.md#responses), a first
 late function worked, but mixing it with an existing upfront function
 failed both trials. For that deployment, declare known functions upfront.
 
+## Messages tool references
+
+Use [Messages](PROVIDERS.md#messages) when the route supports deferred
+tools by reference. The [working example](../examples/local_messages.py)
+uses an eager search function and a deferred inventory function.
+
+```python
+from llk_stack.llm_client.profiles.messages import MessagesProfile, ToolReferenceResult
+from llk_stack.llm_client.tools import ToolSet
+
+profile = MessagesProfile(deferred_tools=frozenset({"stock"}))
+# Create the Messages client with this profile. After verifying the search call,
+# resolve it manually and bind only the inventory lookup.
+session.append(ToolReferenceResult(search_call.id, ("stock",)))
+run = await session.run(ToolSet({"stock": lookup_stock}), max_steps=2)
+```
+
+The lookup definition must precede its reference in the ledger. If its
+name is unknown until search returns, choose `MessagesProfile(late_tools="defer")`
+and append the new definition alongside that result. Only the names
+appear in the reference. The matching definitions
+remain in `tools` on replay. A reference answers a pending call just like
+a text result. Neither a definition nor a reference installs a handler.
+
+Test [selective exposure](evals/messages/reference_selection.md) and
+[prefix reuse](evals/messages/reference_cache.md) on the actual route.
+See the [Hy4.1 comparison](evals/results/2026-12-31-hy41-flash-messages.md).
+
 ## Automatic invocation
 
 Run `uv run examples/tool_calling_auto.py` to have the session invoke the

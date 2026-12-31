@@ -85,14 +85,23 @@ class ToolCall(ExtensionBlock):
 
 
 @dataclass(frozen=True, slots=True)
-class ToolResult(ExtensionBlock):
-    kind: ClassVar[str] = "tool_result"
+class ToolReply(ExtensionBlock):
+    """Common call link for plain text and provider-specific replies."""
+
     source: ClassVar[str] = "tool"
     call_id: str
-    content: str
 
     def __post_init__(self):
         _required(self.call_id, "tool call ID")
+
+
+@dataclass(frozen=True, slots=True)
+class ToolResult(ToolReply):
+    kind: ClassVar[str] = "tool_result"
+    content: str
+
+    def __post_init__(self):
+        ToolReply.__post_init__(self)
         if not isinstance(self.content, str):
             raise TypeError("Expected text tool result")
 

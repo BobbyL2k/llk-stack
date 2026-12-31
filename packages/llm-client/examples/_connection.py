@@ -38,3 +38,11 @@ def example_client():
         api_key=settings["API_KEY"],
         profile=Qwen38FlashNext(),
     )
+
+
+def messages_base_url(base_url: str, *, bifrost: bool) -> str:
+    """Select Bifrost's Anthropic integration explicitly, without retrying on other paths."""
+    if not bifrost:
+        return base_url
+    base = base_url.rstrip("/").removesuffix("/v1")
+    return base if base.endswith("/anthropic") else base + "/anthropic"

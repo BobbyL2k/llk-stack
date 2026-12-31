@@ -277,13 +277,13 @@ class Session[P, B: ExtensionBlock = Never]:
     @property
     def pending_calls(self) -> tuple[ToolCall, ...]:
         """Unanswered calls in request order, including after restoring a ledger."""
-        from .tools import ToolCall, ToolResult
+        from .tools import ToolCall, ToolReply
 
         pending = {}
         for block in self._blocks:
             if isinstance(block, ToolCall):
                 pending[block.id] = block
-            elif isinstance(block, ToolResult):
+            elif isinstance(block, ToolReply):
                 pending.pop(block.call_id, None)
         return tuple(pending.values())
 

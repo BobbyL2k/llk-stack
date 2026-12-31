@@ -1,5 +1,7 @@
 # Appendix · Provider research and source excerpts
 
+> **KV revalidation.** Cache measurements before 2026-12-31 14:10 UTC are invalid. See the [replacement runs](#kv-cache-revalidation) for current evidence.
+
 [Design](DESIGN.md) · [Provider profiles](PROVIDERS.md) · [Tool definitions](TOOL_DEFINITIONS.md) · [Capability matrix](CAPABILITIES.md)
 
 For future research, record findings in this directory and add dated evidence
@@ -595,26 +597,21 @@ tests ordinary truncation independently.
 
 **H12 · [Cache controls](evals/prefix_cache.md) · Tested 2026-12-31**
 
-An initial comparison used the same two prompts on both routes. The
-second route began with 1,454 of 1,455 tokens already cached and then
-reported 1,459 of 1,460. The apparent increase tracked the change in
-length. The revised controls use distinct labels per connection, require
-a cold start, and compare the increase to half the original prompt size.
+Two routes can share one engine. Each [cache trial](evals/prefix_cache.md)
+therefore uses a distinct label per connection and checks the first
+reported read count before scoring a follow-up. The new
+[per-trial measurements](evals/results/2026-12-31-hy41-flash.md#reported-tokens)
+replace all earlier retry, suffix-change and continuation measurements.
 
-With fresh labels, `no_think`, and a common 1,400-word filler, both
-routes gave these exact cached-token counts for the same final request
-with different trailing letters. All answers returned the reference label.
+Seed `120678567821160` at 14:21 UTC gave zero reads after changing one
+letter. Identical retries and new turns passed twice on each route.
+Verbatim first trials follow, with Bifrost then direct Basalt.
 
-| Request suffix | A | B | B again | A again | C |
-| --- | --- | --- | --- | --- | --- |
-| Cached tokens out of 1,460 | 0 | 0 | 1,459 | 1,459 | 0 |
-
-A differently phrased question between the second B and repeated A
-also gave zero cached tokens. In a separate [continuation](evals/continuation_cache.md),
-both routes answered `READY` and then recovered the label after a new user
-message. Under default reasoning, the first request reported 0 of 1,450
-tokens cached and the follow-up reported 1,449 of 1,474 on each route.
-These are reported counters, with no inference about the cache implementation.
+```text
+| `prefix_cache` | 1 | 0/1455 → 0/1455 | 0/1456 → 0/1456 |
+| `identical_cache` | 1 | 0/1456 → 1455/1456 | 0/1454 → 1453/1454 |
+| `continuation_cache` | 1 | 0/1453 → 1452/1477 | 0/1457 → 1456/1481 |
+```
 
 **H13 · [Declaration order](evals/tool_order.md) · Tested 2026-12-31**
 
@@ -627,9 +624,8 @@ orders. Verbatim inventory output follows.
 z_38f7bfa13a,a_8f44410888
 ```
 
-The reversed request put `a_8f44410888` first. It reported 247 of 248
-cached tokens under default reasoning and 250 of 251 with `no_think`.
-A second experiment with three names also produced a fixed inventory
+The reversed request put `a_8f44410888` first. A second experiment
+with three names also produced a fixed inventory
 under permutation. Replacing one name changed the inventory. This supports
 name visibility but does not establish that caller order is observable.
 
@@ -681,37 +677,24 @@ This comparison cannot isolate generation behavior from response parsing.
 
 **H16 · [Tool changes across a fork](evals/stable_tool_cache.md) · Tested 2026-12-31**
 
-The parent session declared a stock function, supplied a label and 1,400
-filler words, then generated `READY`. Three forks asked for the label and
-all available function names. The controls checked each opaque name in
-the visible response. These are the reported `cached_tokens/prompt_tokens`
-values from the first experiment.
+The [unchanged](evals/stable_tool_cache.md), [expanded](evals/expanded_tool_cache.md)
+and [deferred](evals/deferred_tool_cache.md) branches each start with a
+different parent to avoid warming a sibling's prompt. The model must
+return the label and the expected function names. H10 separately addresses
+whether a hidden function can subsequently be used.
 
-| Fork | Bifrost | Direct Basalt |
-| --- | --- | --- |
-| Parent | 0/1607 | 0/1605 |
-| Unchanged tools | 2184/2216 | 1636/1673 |
-| Added visible definition | 0/2256 | 0/1713 |
-| Added deferred definition | 0/2256 | 1672/1673 |
+Under the same seed as H12, Bifrost returned one unexpected call in
+place of `READY`. That stable fork was never measured. Both eager forks
+missed per route. Only direct Basalt kept the new deferred name hidden
+and reused the prefix. Verbatim [report rows](evals/results/2026-12-31-hy41-flash.md#reported-tokens)
+follow in gateway, direct order.
 
-Both routes returned the added visible name. Bifrost also returned the
-deferred name. Direct Basalt omitted it. The last direct request could
-have reused the unchanged sibling's prompt. The final probes therefore
-use separate cold parents for [unchanged](evals/stable_tool_cache.md),
-[expanded](evals/expanded_tool_cache.md) and
-[deferred](evals/deferred_tool_cache.md) branches. With seed 504619 the
-two trials reported these exact follow-up counts.
-
-| Fork | Bifrost | Direct Basalt |
-| --- | --- | --- |
-| Unchanged | 1938/1970, 1642/1679 | 1814/1849, 2195/2229 |
-| Expanded | 0/1829, 0/1725 | 0/1773, 0/1796 |
-| Deferred | 0/1720, 0/1848 | 1638/1675, 1641/1678 |
-
-All 12 parents reported zero cached tokens. The direct deferred branch
-passed both visibility and reuse checks. That combination alone cannot
-distinguish a hidden declaration from a discarded one. H10 addresses
-whether a subsequent search result can supply a callable definition.
+```text
+| `stable_tool_cache` | 2 | — | 0/1606 → 1733/1770 |
+| `expanded_tool_cache` | 1 | 0/1606 → 0/1722 | 0/1607 → 0/1886 |
+| `deferred_tool_cache` | 1 | 0/1606 → 0/1709 | 0/1605 → 1748/1783 |
+| `deferred_tool_cache` | 2 | 0/1604 → 0/1804 | 0/1609 → 1720/1755 |
+```
 
 **H17 · [Live client comparison](evals/results/2026-12-31-hy41-flash.md) · Tested 2026-12-31**
 
@@ -827,13 +810,14 @@ The two-turn example printed `READY` then `CEDAR740` through Bifrost
 v1.6.6 and direct Basalt. Both returned reasoning followed by a message
 containing `output_text`. A separate test disabled reasoning, received a
 `function_call` with both `id` and `call_id`, and recovered a code returned
-using the latter in a `function_call_output`. Two verbatim lines from
-the sanitized direct client trace follow. The boolean records exact
-visible-code recall. The following integer counts calls.
+using the latter in a `function_call_output`. Two verbatim excerpts from
+the direct client trace follow, ending before the usage counters.
+The boolean records exact visible-code recall. The following integer
+counts calls.
 
 ```text
-decoded tool_calls False 1 Usage(input_tokens=193, output_tokens=9, cached_tokens=0, reasoning_tokens=0)
-replay stop True Usage(input_tokens=222, output_tokens=4, cached_tokens=201, reasoning_tokens=0)
+decoded tool_calls False 1
+replay stop True
 ```
 
 Both routes returned `input_tokens` and `output_tokens` with nested cached
@@ -846,13 +830,13 @@ status `incomplete` and reason `max_output_tokens`, even though the local
 
 **H22 · [Responses comparison](evals/results/2026-12-31-hy41-flash-responses.md) · Tested 2026-12-31**
 
-The 57 probes used seed 375210, temperature 0, a 2,048-token default
+The original survey used seed 375210, temperature 0, a 2,048-token default
 budget and two trials per route. The 47-probe core run began at 13:04 UTC.
 Four focused batches starting at 13:09, 13:12, 13:15 and 13:17 UTC added
 three content-only variants, two late tool tests, two mixed-placement
 checks and three native search tests. Each batch repeated its text
-baseline. The report contains 223 and 220 scored request observations
-respectively, including controls and excluding duplicate baselines.
+baseline. Only the non-cache observations from those batches remain
+in the comparison. The replacement cache batch is identified in H25.
 
 The isolated ID test passed full replay before attempting the stored
 follow-up. Both routes rejected the ID-only request on both trials. A
@@ -883,19 +867,18 @@ tokens, the same count as the negative control. The corresponding direct
 targets used 235 and 234.
 
 A separate field-isolation check compared the same synthetic code under
-four layouts. The following are verbatim trace lines for the declared,
-unused function. The last three numbers are input, cached and output
-tokens. The displayed code is a synthetic test fixture.
+four layouts. These verbatim excerpts for the declared, unused function
+end at the input count. The displayed code is a synthetic test fixture.
 
 ```text
-default declared standard stop UNKNOWN 217 0 1080
-default declared content-only stop A8C5EF9632 235 0 665
-default declared summary stop A8C5EF9632 235 234 1545
-default declared both stop A8C5EF9632 235 234 1286
-direct declared standard stop A8C5EF9632 235 234 952
-direct declared content-only stop A8C5EF9632 235 234 1137
-direct declared summary stop A8C5EF9632 235 234 892
-direct declared both stop A8C5EF9632 235 234 1106
+default declared standard stop UNKNOWN 217
+default declared content-only stop A8C5EF9632 235
+default declared summary stop A8C5EF9632 235
+default declared both stop A8C5EF9632 235
+direct declared standard stop A8C5EF9632 235
+direct declared content-only stop A8C5EF9632 235
+direct declared summary stop A8C5EF9632 235
+direct declared both stop A8C5EF9632 235
 ```
 
 In the last layout only the summary contained a different synthetic code.
@@ -917,19 +900,15 @@ call limiting and reversed results all passed.
 An `additional_tools` item carrying the first function worked, including
 a three-turn call and result. Adding an unrelated upfront function changed
 the result. Both controls passed and neither route emitted the requested
-parcel call. Here are verbatim CLI lines from the mixed batch.
+parcel call. The mixed batch produced this CLI line.
 
 ```text
-first_tool_cache                 not_observed    0/2  expected tool visibility and prefix reuse
 additional_tools_mixed           not_observed    0/2  late function alongside upfront function
 ```
 
-With the first late tool visible, the four follow-ups reported zero
-cached tokens. With an upfront stock function already present, the fork
-showed high reuse, but failed to return both names. In a separate fork
-with stock upfront and price added late, both routes listed only stock,
-and both called stock when asked for price. The probes cannot establish
-the server's internal rendering order.
+In a separate fork with stock upfront and price added late, both routes
+listed only stock, and both called stock when asked for price. The probes
+cannot establish the server's internal rendering order.
 
 **H25 · [Native search](evals/responses/search_result.md) and [search cache](evals/responses/search_cache.md) · Tested 2026-12-31**
 
@@ -942,31 +921,35 @@ The earlier [Chat Completions test](#hy41-flash-behavioral-probes) used a
 different representation and failed the discovery task.
 
 ```text
-search_cache                     not_observed    0/2  call the newly discovered function
 search_initiate                  supported       2/2  reasoning.content
 search_result                    supported       2/2  reasoning.content
 ```
 
-The long-prefix test also generated the correct discovered call in all
-four trials. Its cache requirement failed. The two Bifrost follow-ups
-reported 0 of 1,867 and 0 of 1,891 cached tokens. Direct Basalt reported
-0 of 1,928 and 0 of 1,956. Stable-tool forks and ordinary continuations
-passed the same reuse threshold. See the
-[per-trial counters](evals/results/2026-12-31-hy41-flash-responses.md#reported-tokens).
-These measurements cover the loading turn only.
+The [revalidated loading trials](evals/results/2026-12-31-hy41-flash-responses.md#reported-tokens)
+started at 14:22:39 UTC with seed `183619670732803`. The search and
+the discovered call were correct each time. Neither route reported
+reads on the loading turn. Adding the first function late also missed.
+For mixed declarations the measured pairs showed reuse, but the
+required label and tool inventory did not pass. The other direct
+control failed before its follow-up. Verbatim rows are in Bifrost,
+direct order.
+
+```text
+| `first_tool_cache` | 1 | 0/1452 → 0/1644 | 0/1454 → 0/1768 |
+| `inline_tool_cache` | 1 | 0/1605 → 1604/1645 | 0/1605 → 1632/1669 |
+| `search_cache` | 1 | 0/1674 → 0/1886 | 0/1675 → 0/1946 |
+| `search_cache` | 2 | 0/1676 → 0/1871 | 0/1673 → 0/1927 |
+```
 
 **H26 · [Focused client rerun](evals/responses/README.md) · Tested 2026-12-31**
 
-A fresh seed (375251) repeated text, full replay, native search completion
-and search caching once per route after the decoder checks were tightened.
-Both routes matched the original verdicts. Bifrost reported 0 of 1,880
-cached tokens on the loading turn and direct Basalt reported 0 of 1,938.
-The extra trials are separate from the 57-probe comparison. Both CLI
-sections contained these lines.
+Seed 375251 repeated text, full replay and native search completion once
+per route after the decoder checks were tightened. These extra trials are
+separate from the 57-probe comparison. Both CLI sections contained these
+lines.
 
 ```text
 item_replay                      supported       1/1  reasoning.content
-search_cache                     not_observed    0/1  reuse the prefix when calling the discovered function
 search_result                    supported       1/1  reasoning.content
 ```
 
@@ -995,8 +978,8 @@ The tool collector separately scans history when client search is declared.
 > Re-advertise what earlier tool_search_output items in the history found.
 
 It adds previously absent functions to the request-wide template tools.
-Existing names are skipped. This explains why the original H25 exchange
-could invoke a new function yet lost reuse at discovery. The server's
+Existing names are skipped. Even an append-only ledger can therefore
+change the tools seen at the start of the prompt. The server's
 [regression tests](https://github.com/jesdga95/basalt/blob/v0.12.0/serve/tests/test_tool_search.py#L156-L195)
 also scope re-declaration to requests that still offer native search.
 
@@ -1037,47 +1020,39 @@ name overlap takes precedence, consistent with the earlier order failures.
 
 **B4 · [Search prefix comparison](evals/results/2026-12-31-hy41-flash-placement.md#search-prefix-comparison) · Tested 2026-12-31 UTC**
 
-Hy4.1-Flash on Basalt v0.12.0, directly and through Bifrost v1.6.6.
-Both batches used seed 430581, temperature zero, two trials and a
-2,048-token limit. The placement cases requested effort `none` to reduce
-variation in the acknowledgement and exact label controls. The initial
-exploration at default effort had inconsistent acknowledgements. The
-reported batches are separate from these exploratory runs.
+The [prefix probe](evals/responses/search_hoist_cache.md) compares a
+missing function, the same name with another description, and an exact
+upfront match against stable and changed controls. The placement cases
+request effort `none` to reduce variation in the acknowledgements.
 
-The [prefix probe](evals/responses/search_hoist_cache.md) used fresh
-sessions and five independently marked pairs. Every follow-up issued the
-exact structured call. Stable upfront controls hit, changed descriptions
-missed, and the only search hits followed the exact upfront prime.
-In both trials the gateway reused 1,687 tokens. Direct Basalt reused
-1,690 and 1,687. All absent and decoy primes produced zero follow-up
-hits. This isolates the declaration from search-result visibility and
-from unrelated cache loss.
+In the H25 rerun, each follow-up made the exact structured call.
+Both calibration pairs passed. Only the matching eager definition
+reused the search prefix on both routes. Verbatim rows for B4, B5
+and B7 give direct then Bifrost counts.
 
 ```text
-search_hoist_cache               supported       2/2
-search_schema_copies             supported       2/2
+| 1 | absent | 0/1607 → 0/1850 | 0/1607 → 0/1850 |
+| 1 | decoy | 0/1690 → 0/1850 | 0/1688 → 0/1848 |
+| 1 | match | 0/1690 → 1692/1849 | 0/1689 → 1691/1848 |
 ```
 
 **B5 · [Description cost](evals/results/2026-12-31-hy41-flash-placement.md#search-description-cost) · Tested 2026-12-31 UTC**
 
-The [second test](evals/responses/search_schema_copies.md) varied only
-the length of the description within each case and required exact recall
-of an opaque label. Every trial gave the same deltas. These are verbatim
-rows from the generated report. Each cell gives cached/input tokens before
-and after padding, then the difference in total input tokens.
+The [second test](evals/responses/search_schema_copies.md) changes only
+the length of the description within a case. It requires exact recall
+of an opaque label before comparing token counts.
+
+Every trial added 256 tokens per single placement and 512 for both
+native search and the explicit two-copy case. Each native request
+followed the corresponding two-copy control and read all but the last
+input token. These figures refer only to the added description text.
 
 ```text
-| 1 | upfront | 0/280 → 0/536 (+256) | 0/280 → 0/536 (+256) |
-| 1 | result | 0/286 → 0/542 (+256) | 0/286 → 0/542 (+256) |
-| 1 | both | 0/338 → 0/850 (+512) | 0/338 → 0/850 (+512) |
-| 1 | search | 337/338 → 849/850 (+512) | 337/338 → 849/850 (+512) |
+| 1 | upfront | 0/282 → 0/538 (+256) | 0/280 → 0/536 (+256) |
+| 1 | result | 0/288 → 0/544 (+256) | 0/286 → 0/542 (+256) |
+| 1 | both | 0/342 → 0/854 (+512) | 0/338 → 0/850 (+512) |
+| 1 | search | 341/342 → 853/854 (+512) | 337/338 → 849/850 (+512) |
 ```
-
-The native request immediately followed the explicit double placement.
-It reused all but the last input token with both lengths. Taken with B2
-and B4, this supports both upfront re-declaration and result retention.
-Only the added description text doubled in this measurement. Fixed
-schema overhead depends on each rendering.
 
 **B6 · [Role conversion](https://github.com/jesdga95/basalt/blob/v0.12.0/serve/frontend.py#L566-L571) and [model default](https://github.com/jesdga95/basalt/blob/v0.12.0/serve/models/__init__.py#L50) · Retrieved 2026-12-31 UTC**
 
@@ -1101,15 +1076,17 @@ late_system = True
 
 **B7 · [Late role comparison](evals/results/2026-12-31-hy41-flash-placement.md#late-role-comparison) · Tested 2026-12-31 UTC**
 
-The [role test](evals/responses/late_system_user_cache.md) placed the
-long filler inside the message whose role changed. Both routes recovered
-the correct labels. All eight role swaps reused every input token except
-one, like identical retries. An early label edit yielded zero hits.
-Visibility alone never established that the system role survived.
+The [role test](evals/responses/late_system_user_cache.md) places the
+long filler inside the message whose role changes. It compares swaps in
+both directions against unchanged and edited controls. Visibility alone
+cannot establish whether a system role survived.
+
+All eight swaps recovered the proper label and read all but one input
+token. Each edited control reported zero reads.
 
 ```text
-| 1 | user-system | 0/1479 → 1478/1479 | 0/1480 → 1479/1480 |
-| 1 | system-user | 0/1481 → 1480/1481 | 0/1482 → 1481/1482 |
+| 1 | user-system | 0/1479 → 1478/1479 | 0/1482 → 1481/1482 |
+| 1 | system-user | 0/1482 → 1481/1482 | 0/1481 → 1480/1481 |
 ```
 
 **B8 · [Messages adapter](https://github.com/jesdga95/basalt/blob/v0.12.0/serve/frontend.py#L816-L862) and [0.11 release notes](https://github.com/jesdga95/basalt/blob/v0.12.0/docs/changelog/0.11.0.md#L99) · Retrieved 2026-12-31 UTC**
@@ -1123,8 +1100,9 @@ target = deferred if t.get("defer_loading") is True else eager
 
 > `/v1/messages` expands `defer_loading` tool references in search results and keeps the prompt prefix
 
-This is a promising comparison on the same model. It requires a
-previously registered schema. No Messages request was measured in B4–B7.
+The schema must be present on the request that resolves the reference.
+No Messages request was measured in B4–B7. See the subsequent
+[Messages tests](#hy41-flash-messages-probes) for the same model.
 
 ### Basalt model selection
 
@@ -1178,3 +1156,370 @@ depends on hardware, offloading, context length and concurrency.
 | [Inkling 2 Mini](https://huggingface.co/jesdga/Inkling-2-Mini-Basalt/tree/main) | `Inkling-2-Mini-NVFP4-MX8.basalt` | 19.6 GB |
 | [Qwen4](https://huggingface.co/jesdga/Qwen4-35B-A3B-Basalt/tree/main) | `Qwen4-35B-A3B-NVFP4.basalt` | 34.4 GB |
 | [DeepSeek](https://huggingface.co/jesdga/DeepSeek-V4.1-Flash-1214-Basalt/tree/main) | `DeepSeek-V4.1-Flash-1214-UD-IQ1_M.basalt` | 260 GB |
+
+## Anthropic Messages
+
+**A1 · Request format and replay · All sources retrieved 2026-12-31 UTC**
+
+The client uses the Messages wire format on compatible endpoints. These
+sources describe the Anthropic contract. Reported Basalt behavior is
+measured separately. The following excerpts come from different pages.
+
+| Source | Verbatim excerpt | Client implication |
+| --- | --- | --- |
+| [Create a message](https://platform.claude.com/docs/en/api/messages/create) | “you can use the top-level `system` parameter” | Send initial instructions separately from the turn list. |
+| [Version migration](https://platform.claude.com/docs/en/api/migration-2026-10-21) | “Earlier SDK and CLI versions sent `anthropic-version: 2023-06-01` with every request.” | The compatible-server tests explicitly use this older version, including temperature zero. The newer version changes which sampling fields are accepted. |
+| [Mid-conversation system messages and tool changes](https://platform.claude.com/docs/en/build-with-claude/mid-conversation-system-messages) | “It must then end `messages` or be immediately followed by an `assistant` turn.” | On supported models, a later instruction can follow a user turn. Tool additions and removals require separate beta support. |
+| [Thinking blocks](https://platform.claude.com/docs/en/build-with-claude/thinking/reference/blocks) | “The block is still valid if it has a signature.” | Preserve signed thinking even with empty text. Keep redacted blocks opaque on replay. |
+| [Stop reasons](https://platform.claude.com/docs/en/build-with-claude/handling-stop-reasons) | “Sometimes Claude returns an empty response” | An empty `end_turn` can be valid. Do not infer truncation from an empty answer or usage alone. |
+| [Structured outputs](https://platform.claude.com/docs/en/build-with-claude/structured-outputs) | “Send your schema in `output_config.format`” | Use a JSON schema without Responses-specific wrapper fields. |
+
+**A2 · Tool definitions and results · All sources retrieved 2026-12-31 UTC**
+
+| Source | Verbatim excerpt | Client implication |
+| --- | --- | --- |
+| [Define tools](https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools) | “object defining the expected parameters for the tool.” | Use `input_schema` for the arguments. Keep an optional result schema in the ledger. |
+| [Handle tool calls](https://platform.claude.com/docs/en/agents-and-tools/tool-use/handle-tool-calls) | “Tool result blocks must immediately follow their corresponding tool use blocks in the message history.” | Collect synchronous results by ID at the beginning of the next user turn. |
+| [Parallel tool use](https://platform.claude.com/docs/en/agents-and-tools/tool-use/parallel-tool-use) | “To turn it off, set `disable_parallel_tool_use: true` inside the `tool_choice` object.” | Compare the same request with the nested flag reversed. |
+| [Tool search, custom implementations](https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-search-tool) | “return a standard `tool_result` with `tool_reference` blocks in the content array” | A client search returns names. Matching declarations travel in top-level `tools`. Built-in server search has separate block types. |
+
+**A3 · [Prompt caching](https://platform.claude.com/docs/en/build-with-claude/prompt-caching) · Retrieved 2026-12-31 UTC**
+
+Anthropic documents the prefix hierarchy and disjoint input counts.
+Separate excerpts follow.
+
+> `tools` → `system` → `messages`
+
+```text
+total_input_tokens = cache_read_input_tokens + cache_creation_input_tokens + input_tokens
+```
+
+The [Messages transport](../src/llk_stack/llm_client/backends/messages.py)
+uses that total for `Usage.input_tokens`. Only the read count measures
+reuse. An API can accept the same JSON and render a different prefix.
+
+### Basalt and Bifrost adapters
+
+**A4 · [Basalt Messages route](https://github.com/jesdga95/basalt/blob/v0.12.0/serve/api/openapi.py#L400-L406), [adapter](https://github.com/jesdga95/basalt/blob/v0.12.0/serve/frontend.py#L810-L862) and [usage](https://github.com/jesdga95/basalt/blob/v0.12.0/serve/api/anthropic.py#L130-L138) · Retrieved 2026-12-31 UTC**
+
+Basalt v0.12.0 exposes non-streaming and streaming responses on
+`/v1/messages`. B8 describes the split between eager and deferred
+declarations. The adapter retains all names for parsing and tool
+grammar even when it withholds their definitions from the prefix.
+
+> The grammar and reply parser take every tool.
+
+That makes a forced enum a weak visibility test. Our discovery probes
+put a random value in the description and accept any string in the
+schema. The server separately documents its accounting.
+
+> input_tokens excludes the cached part, which is cache_read_input_tokens
+
+**A5 · [Bifrost Anthropic integration](https://docs.getbifrost.ai/integrations/anthropic-sdk/overview) and [HTTP v1.6.6](https://github.com/maximhq/bifrost/releases/tag/transports/v1.6.6) · Retrieved 2026-12-31 UTC**
+
+The integration adds a prefix to the API base. A documentation example
+uses the following setting.
+
+```text
+base_url="http://localhost:8080/anthropic",
+```
+
+The tagged [HTTP handler](https://github.com/maximhq/bifrost/blob/a15edc24a8656950a10c6c3c60430b913cfb313b/transports/bifrost-http/integrations/anthropic.go#L61-L83)
+converts incoming Messages requests to Bifrost's internal Responses type.
+
+```go
+bifrostReq := anthropicReq.ToBifrostResponsesRequest(ctx)
+```
+
+The [tool converter](https://github.com/maximhq/bifrost/blob/a15edc24a8656950a10c6c3c60430b913cfb313b/core/providers/anthropic/responses.go#L7362-L7374)
+copies the flag into that representation.
+
+```go
+rt.DeferLoading = at.DeferLoading
+```
+
+Its [usage converter](https://github.com/maximhq/bifrost/blob/a15edc24a8656950a10c6c3c60430b913cfb313b/core/providers/anthropic/responses.go#L3993-L4039)
+subtracts reads and writes from fresh input and places thinking tokens
+under output details. Its [stop mapping](https://github.com/maximhq/bifrost/blob/a15edc24a8656950a10c6c3c60430b913cfb313b/core/providers/anthropic/responses.go#L4240-L4250)
+defaults to `end_turn` without an upstream stop or tool block.
+
+The [Basalt Responses collector](https://github.com/jesdga95/basalt/blob/v0.12.0/serve/api/responses.py#L453-L464)
+builds an eager entry with name, description, parameters and optional
+strictness. A translation through this collector would explain early
+exposure. We did not inspect the outbound gateway request. The public
+source and black-box measurements cannot isolate the exact hop.
+
+## KV cache revalidation
+
+On 2026-12-31 we withdrew all earlier KV retention measurements across
+Chat Completions, Responses and Messages. That includes conclusions
+drawn from cache counts about where tools or roles appear. The cutoff
+also applies to local reports generated before 14:10 UTC, including
+the original `comparison.json` and `comparison.md`. The published
+comparisons retain independent non-cache tests with their original seeds.
+
+The replacement trials use fresh seeds, two attempts at temperature zero,
+a default output limit of 2,048 tokens and one request at a time. Each
+long prefix has a different marker per transport, connection, probe, trial
+and control pair. Finish one model before loading the next. Short
+description-cost controls use a different lookup name per route.
+
+Read the [general cache rule](evals/prefix_cache.md) separately from
+the [discovery and placement controls](evals/messages/README.md#measuring-prefix-reuse).
+The latter require a cold starting prompt of at least 1,024 tokens and
+a correct response. A hit reads at least 80% of the starting length.
+The server can also reuse generated tokens. These are endpoint usage
+counters. They cannot directly establish physical KV residency or prove
+that the model respected instruction priority.
+
+### Local Messages deployment
+
+**A6 · Configured model inventories · Retrieved 2026-12-31 UTC**
+
+The operator identified Bifrost v1.6.6 and Basalt v0.12.0 for Hy4.1.
+The direct server switches the active model on request. Selected verbatim
+IDs from the two `GET /v1/models` responses follow. The gateway prefix
+is a routing label. Both routes point to Basalt for these tests.
+
+| Direct | Bifrost |
+| --- | --- |
+| `Hy4.1-Flash` | `Strata/Hy4.1-Flash` |
+| `Qwen3.8-Flash-Next` | `Strata/Qwen3.8-Flash-Next` |
+| `Muse-Glimmer-1.5` | `Strata/Muse-Glimmer-1.5` |
+
+### Hy4.1-Flash Messages probes
+
+**A7 · [Loading-turn counts](evals/results/2026-12-31-hy41-flash-messages.md#reported-tokens) · Measured 2026-12-31 UTC**
+
+The paired survey started at 14:10:50 UTC with seed `247784919058408`.
+In the following verbatim report rows the direct route comes first,
+then Bifrost. Each cell gives cached/total input before and after loading.
+The model had to call the discovered function with an opaque key and
+a value supplied only in the description.
+
+```text
+| `reference_cache` | 1 | 0/1641 → 1720/1819 | — |
+| `reference_cache` | 2 | 0/1638 → 1717/1818 | — |
+| `reference_late_cache` | 1 | 0/1639 → 1718/1820 | 0/1638 → 0/1747 |
+| `reference_late_cache` | 2 | 0/1640 → 1714/1815 | 0/1641 → 0/1748 |
+```
+
+The predeclared Bifrost checks stopped because the deferred name was
+already visible. A dash means no loading attempt. Waiting to send the
+definition until after search produced correct calls on both routes.
+Only direct Basalt reported reads on that turn.
+
+**A8 · [Placement and description cost](evals/results/2026-12-31-hy41-flash-messages.md#placement-evidence) · Measured 2026-12-31 UTC**
+
+The five-pair comparison passed both calibration controls. The only hit
+among the search cases came from an absent lookup directly and an
+exact eager lookup through Bifrost. The second trial agreed. The same
+name with the wrong description missed everywhere. Verbatim first
+trial rows follow, direct then Bifrost.
+
+```text
+| 1 | absent | 0/1608 → 1610/1772 | 0/1605 → 0/1767 |
+| 1 | match | 0/1694 → 0/1770 | 0/1695 → 1697/1769 |
+```
+
+At 14:19:51 UTC, seed `209037257948019` repeated the cost controls
+with a separate name per route. Only direct Basalt showed no growth
+before the reference. Both routes added one copy on a referenced turn.
+
+```text
+| 1 | hidden | 0/246 → 245/246 (+0) | 328/329 → 584/585 (+256) |
+| 1 | loaded | 0/329 → 0/585 (+256) | 0/323 → 0/579 (+256) |
+```
+
+The standalone visibility check was inconclusive directly. The plain-name
+control returned the required `NONE` in one trial of each batch. Neither
+miss contained the full token. Through Bifrost every plain-name attempt
+contained it. Selective loading and real search completed twice directly.
+The second batch also repeated the two ordinary tool forks. Both eager
+expansions missed per route. Only the direct deferred forks passed.
+
+**A9 · [Subsequent reuse](evals/messages/reference_continuation_cache.md) and [fixed dispatcher](evals/messages/dispatch_cache.md) · Measured 2026-12-31 UTC**
+
+The new continuation check put 1,400 words inside the late definition.
+After the model called it, the harness returned an opaque shipment code.
+Both routes returned it exactly while reading all but 19 input tokens.
+The separate dispatcher control kept the declarations fixed and delivered
+the schema as JSON in a plain result. Both routes emitted the required
+nested arguments. These are verbatim [report rows](evals/results/2026-12-31-hy41-flash-messages.md#reported-tokens).
+
+```text
+| `reference_continuation_cache` | 1 | 222/1723 → 1752/1771 | 0/1719 → 1746/1765 |
+| `reference_continuation_cache` | 2 | 222/1723 → 1751/1770 | 0/1722 → 1751/1770 |
+| `dispatch_cache` | 1 | 0/1705 → 1768/1872 | 0/1705 → 1704/1817 |
+| `dispatch_cache` | 2 | 0/1706 → 1769/1873 | 0/1706 → 1705/1818 |
+```
+
+**A10 · [Hybrid example](../examples/local_messages.py) · Tested 2026-12-31 UTC**
+
+On direct Hy4.1, the example manually answered the search and bound
+the local inventory lookup for automatic execution. Its final visible
+answer matched the fixture for `A-100`. Verbatim final output follows.
+The short example has no cold control and is excluded from the
+retention scores.
+
+```text
+Answer 12 Usage(input_tokens=387, output_tokens=32, cached_tokens=371, reasoning_tokens=None)
+```
+
+### Qwen3.8-Flash-Next on Basalt v0.12.0
+
+**A11 · [Messages comparison](evals/results/2026-12-31-qwen38-flash-next-messages.md) · Measured 2026-12-31 UTC**
+
+Seed `85157568355980` started at 14:26:49 UTC. The direct route passed
+all nine discovery probes twice. Both loading methods produced the
+correct structured call and 93.9–94.3% reported reads. Bifrost exposed
+the secret with an ordinary name in both trials. First transmitting
+the definition after search yielded correct calls and no reads through
+the gateway. The next turn reused the newly expanded prompt on both
+routes. Verbatim report rows give direct then Bifrost counts.
+
+```text
+| `reference_cache` | 1 | 0/1771 → 1838/1953 | — |
+| `reference_late_cache` | 1 | 0/1771 → 1849/1964 | 0/1770 → 0/1907 |
+| `reference_continuation_cache` | 1 | 314/1831 → 1881/1907 | 0/1839 → 1890/1916 |
+```
+
+The direct prefix matched the prime without the lookup. The gateway
+matched only the exact eager prime. Padding cost 256 tokens after
+loading on either route. Before loading, the same padding cost zero
+directly and 256 through Bifrost. The standalone name-list test on
+the direct route passed once, so that item remains inconclusive.
+
+**A12 · [Synthetic thinking replay](evals/messages/replay_tool_thinking.md) and [dispatcher control](evals/messages/dispatch_cache.md) · Measured 2026-12-31 UTC**
+
+At 14:30:39 UTC, seed `66840657861558` repeated six probes. With both
+batches included, Qwen recalled the injected marker on the direct route
+3/4 times with text only, 4/4 with an unused tool and 4/4 with a tool
+exchange. No gateway attempt recalled the marker. This tests a synthetic
+unsigned block. It cannot establish what the model generated internally.
+
+Verbatim gateway CLI lines from the [first batch](evals/results/2026-12-31-qwen38-flash-next-messages.md#probe-results)
+and direct CLI excerpts from the second batch follow.
+
+```text
+replay_text_thinking             not_observed    0/2  read code only in thinking
+replay_declared_thinking         not_observed    0/2  read code only in thinking
+replay_tool_thinking             not_observed    0/2  read code only in thinking
+```
+
+```text
+replay_text_thinking             inconclusive    1/2  read code only in thinking
+replay_declared_thinking         supported       2/2  thinking
+replay_tool_thinking             supported       2/2  thinking
+```
+
+The direct dispatcher passed all four trials. Through Bifrost two
+initial replies contained two calls. The other two returned the expected
+single search and subsequent nested call with a cache hit. Identical
+retries and the standalone deferred-name test produced varying direct
+answers. The repeat passed the deferred-name check twice directly and
+missed twice through Bifrost.
+
+**A13 · [Responses placement](evals/results/2026-12-31-qwen38-flash-next-responses.md) · Measured 2026-12-31 UTC**
+
+At 14:30 UTC, seed `127470187947954` tested late roles and native search.
+Both routes had zero reads on successful discovery, a two-copy description
+cost and high reuse after either role swap. An early label edit missed.
+Verbatim report rows give direct then Bifrost counts.
+
+```text
+| `search_cache` | 1 | 0/1808 → 0/2122 | 0/1807 → 0/2059 |
+| 1 | user-system | 0/1479 → 1472/1479 | 0/1478 → 1471/1478 |
+| 1 | search | 452/459 → 964/971 (+512) | 454/461 → 966/973 (+512) |
+```
+
+A repeat at 14:31:08 UTC, seed `24871061644692`, gave the following
+verbatim CLI line on both routes. Across both batches only three of
+eight trials completed the placement controls. Each of those three
+matched the eager prime alone. The placement verdict remains inconclusive.
+
+```text
+search_hoist_cache               inconclusive    1/2  prime absent
+```
+
+### Muse-Glimmer-1.5 on Basalt v0.12.0
+
+**A14 · [Messages discovery](evals/results/2026-12-31-muse-glimmer-15-messages.md) · Measured 2026-12-31 UTC**
+
+Seed `184808732464090` compared both routes. Direct Basalt passed
+selective loading, real lookup and the absent-definition prefix test.
+Bifrost exposed the secret with a plain name and matched the eager
+prime. Only the direct route avoided the 256-token increase when hidden.
+Both passed the dispatcher twice. Verbatim report rows give direct then
+Bifrost counts.
+
+```text
+| `reference_cache` | 1 | 0/2112 → 2261/2368 | — |
+| `reference_late_cache` | 1 | 0/2110 → 2258/2368 | 0/2113 → 0/2272 |
+| 1 | absent | 0/2076 → 2074/2266 | 0/2079 → 0/2268 |
+| 1 | match | 0/2162 → 0/2266 | 0/2161 → 2159/2264 |
+| 1 | hidden | 0/743 → 741/743 (+0) | 828/830 → 1084/1086 (+256) |
+```
+
+**A15 · [Post-lookup calibration](evals/messages/reference_continuation_cache.md) · Measured 2026-12-31 UTC**
+
+The initial prompt measured 686 tokens. With the original 1,400-word
+description that exceeded 30% of the expanded prompt, failing the
+20% cap. At 14:38:12 UTC, seed `145630274480854` repeated the check
+with four words per observed input and output token of the search turn.
+The 686 input and 72 output tokens gave 3,032 words. This made the
+search prompt less than 18% of the expanded input. All final answers
+matched. Both routes passed at the original thresholds.
+
+The same sizing rule selects the original 1,400-word minimum for the
+Hy4.1 and Qwen search turns. The cap is 4,096 words. If that is
+insufficient the score stays inconclusive. Here are the verbatim
+[replacement rows](evals/results/2026-12-31-muse-glimmer-15-messages.md#reported-tokens).
+
+```text
+| `reference_continuation_cache` | 1 | 757/3894 → 4009/4049 | 0/3875 → 3873/4002 |
+| `reference_continuation_cache` | 2 | 757/3900 → 4021/4060 | 0/3881 → 3879/4006 |
+```
+
+Both runs also tested suffix changes and identical requests. Missing
+exact labels prevented a consistent verdict on either route. The
+separate continuation and stable-tool controls passed in the main run.
+
+**A16 · [Responses, roles and native search](evals/results/2026-12-31-muse-glimmer-15-responses.md) · Measured 2026-12-31 UTC**
+
+The first run used seed `192487646163035` at 14:36:54 UTC. In both direct
+trials every swapped label was correct but neither direction reused the
+prefix. Identical controls hit, and edited controls missed. One gateway
+trial missed the required label. These verbatim rows show direct then
+Bifrost counts. A blank pair means a previous step ended the trial.
+
+```text
+| 1 | user-system | 0/1608 → 0/1608 | 0/1607 → 0/1607 |
+| 1 | system-user | 0/1607 → 0/1607 | — → — |
+| `search_cache` | 1 | 0/2145 → 0/2563 | 0/2145 → 0/2394 |
+```
+
+Seed `105919702027334` at 14:38:58 UTC repeated the role and placement
+controls. Both gateway role trials passed their label checks and missed
+in both directions. The direct role attempts each stopped on a priming
+control. Across both batches, five of eight comparisons completed
+both directions, with zero reads on all ten swaps. The separate short
+system-label test passed 2/4 per route.
+
+Native search yielded a correct call and no reads on each loading turn.
+Only the exact eager prime hit in each complete placement comparison.
+All four gateway comparisons completed, compared with one of four
+directly. Both routes repeatedly failed the one-copy calibration for
+the marginal cost test. No copy count is established for Muse. Verbatim
+CLI lines from the gateway repeat follow.
+
+```text
+late_system_user_cache           not_observed    0/2  reuse system-user
+search_hoist_cache               supported       2/2  only the matching upfront definition reused the search prefix
+search_schema_copies             inconclusive    0/2  upfront short (insufficient evidence)
+```
+
+Both routes passed schema-constrained answers, mixed text and call
+history, parallel calls and reversed replies twice in the first run.
+Neither suppressed thinking under the tested Messages or Responses
+controls. The probes do not identify individual commentary recipients.

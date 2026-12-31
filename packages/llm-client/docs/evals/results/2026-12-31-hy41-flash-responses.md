@@ -1,20 +1,22 @@
 # Hy4.1-Flash on Basalt v0.12.0 · Responses
 
-[Probe catalog](../responses/README.md) · [Findings and source excerpts](../../RESEARCH.md#hy41-flash-responses-probes) · [Chat Completions comparison](2026-12-31-hy41-flash.md)
+[Capability summary](../../CAPABILITIES.md#hy41-flash-on-basalt-v0120) · [Research appendix](../../RESEARCH.md#hy41-flash-responses-probes)
 
-`default` used Bifrost v1.6.6. `direct` connected to Basalt v0.12.0.
-Both used `POST /v1/responses`. Full item replay worked on both routes.
-The server rejected ID-only continuation. Client search introduced callable
-functions on both routes. No cached tokens were reported on the turn
-that loaded a new function.
+`default` used Bifrost v1.6.6. `direct` bypassed the gateway. Both used
+`POST /v1/responses` through this client on 2026-12-31.
 
-This combines a 47-probe run and four focused batches for empty summaries,
-late tools, mixed declarations and native search. All batches used the same
-settings and passed both text baselines on both routes. Each row includes
-both trials from its batch. The baseline row comes from the first batch.
-The small sample measures this deployment on the recorded date.
+Full replay worked and both routes rejected ID-only continuation.
+Every real search in the cache test produced the correct discovered
+call. All four loading requests reported zero cache reads.
 
-Started 2026-12-31T13:04:45.383713+00:00 · Seed 375210 · 2 trials · Temperature 0.0 · Default output limit 2048 tokens
+**KV revalidation.** All 9 cache rows come from the new run at
+14:22:39 UTC, seed `183619670732803`. Both routes passed both fresh text baselines.
+The earlier cache readings are invalid and excluded. All other rows,
+including the text row, come from the original survey. See the
+[placement comparison](2026-12-31-hy41-flash-placement.md) for the other
+three checks in the new run.
+
+Original survey started 13:04:45 UTC, seed `375210` · 2 trials per batch · Temperature 0 · Default output limit 2,048 tokens
 
 [Verdict rules](../README.md#reading-the-results) · Counts show successful trials.
 
@@ -23,10 +25,10 @@ Started 2026-12-31T13:04:45.383713+00:00 · Seed 375210 · 2 trials · Temperatu
 
 | Route | supported | not_observed | rejected | inconclusive |
 | --- | --- | --- | --- | --- |
-| `default` | 36 | 14 | 1 | 6 |
+| `default` | 35 | 14 | 1 | 7 |
 | `direct` | 38 | 11 | 1 | 7 |
 
-**Different verdicts** · [`output_limit`](../output_limit.md), [`replay_declared_content`](../responses/replay_declared_content.md), [`tool_schema`](../tool_schema.md)
+**Different verdicts** · [`output_limit`](../output_limit.md), [`stable_tool_cache`](../stable_tool_cache.md), [`replay_declared_content`](../responses/replay_declared_content.md), [`tool_schema`](../tool_schema.md)
 
 ## Probe results
 
@@ -48,7 +50,7 @@ Started 2026-12-31T13:04:45.383713+00:00 · Seed 375210 · 2 trials · Temperatu
 | [`prefix_cache`](../prefix_cache.md) | not_observed (0/2) | not_observed (0/2) |
 | [`identical_cache`](../identical_cache.md) | supported (2/2) | supported (2/2) |
 | [`continuation_cache`](../continuation_cache.md) | supported (2/2) | supported (2/2) |
-| [`stable_tool_cache`](../stable_tool_cache.md) | supported (2/2) | supported (2/2) |
+| [`stable_tool_cache`](../stable_tool_cache.md) | inconclusive (1/2) | supported (2/2) |
 | [`expanded_tool_cache`](../expanded_tool_cache.md) | not_observed (0/2) | not_observed (0/2) |
 | [`deferred_tool_cache`](../deferred_tool_cache.md) | not_observed (0/2) | not_observed (0/2) |
 | [`first_tool_cache`](../responses/first_tool_cache.md) | not_observed (0/2) | not_observed (0/2) |
@@ -101,37 +103,33 @@ Cache rows show cached/prompt tokens for the initial long prompt and its follow-
 | `output_limit` | 2 | 16 | 1 |
 | `output_budget` | 1 | 24 | 24 |
 | `output_budget` | 2 | 24 | 24 |
-| `prefix_cache` | 1 | 0/1457 → 0/1457 | 0/1456 → 0/1456 |
-| `prefix_cache` | 2 | 0/1456 → 0/1456 | 0/1457 → 0/1457 |
+| `prefix_cache` | 1 | 0/1456 → 0/1456 | 0/1455 → 0/1455 |
+| `prefix_cache` | 2 | 0/1459 → 0/1459 | 0/1455 → 0/1455 |
 | `identical_cache` | 1 | 0/1455 → 1454/1455 | 0/1456 → 1455/1456 |
-| `identical_cache` | 2 | 0/1456 → 1455/1456 | 0/1456 → 1455/1456 |
-| `continuation_cache` | 1 | 0/1453 → 1452/1477 | 0/1453 → 1452/1477 |
-| `continuation_cache` | 2 | 0/1454 → 1453/1478 | 0/1454 → 1453/1478 |
-| `stable_tool_cache` | 1 | 0/1606 → 1605/1646 | 0/1604 → 1631/1668 |
-| `stable_tool_cache` | 2 | 0/1606 → 1605/1646 | 0/1604 → 1643/1680 |
-| `expanded_tool_cache` | 1 | 0/1607 → 0/1688 | 0/1609 → 0/1759 |
-| `expanded_tool_cache` | 2 | 0/1607 → 0/1687 | 0/1607 → 0/1715 |
-| `deferred_tool_cache` | 1 | 0/1606 → 0/1684 | 0/1606 → 0/1720 |
-| `deferred_tool_cache` | 2 | 0/1607 → 0/1685 | 0/1605 → 0/1716 |
-| `first_tool_cache` | 1 | 0/1454 → 0/1645 | 0/1454 → 0/1776 |
-| `first_tool_cache` | 2 | 0/1452 → 0/1643 | 0/1453 → 0/1767 |
-| `inline_tool_cache` | 1 | 0/1604 → 1603/1644 | 0/1606 → 1637/1674 |
-| `inline_tool_cache` | 2 | 0/1604 → 1603/1644 | 0/1605 → 1702/1738 |
-| `search_cache` | 1 | 0/1675 → 0/1867 | 0/1676 → 0/1928 |
-| `search_cache` | 2 | 0/1675 → 0/1891 | 0/1679 → 0/1956 |
+| `identical_cache` | 2 | 0/1455 → 1454/1455 | 0/1454 → 1453/1454 |
+| `continuation_cache` | 1 | 0/1455 → 1454/1479 | 0/1453 → 1452/1477 |
+| `continuation_cache` | 2 | 0/1453 → 1452/1477 | 0/1452 → 1451/1476 |
+| `stable_tool_cache` | 1 | 0/1604 → 1603/1644 | 0/1605 → 1636/1673 |
+| `stable_tool_cache` | 2 | — | 0/1605 → 1636/1673 |
+| `expanded_tool_cache` | 1 | 0/1608 → 0/1687 | 0/1606 → 0/1857 |
+| `expanded_tool_cache` | 2 | 0/1606 → 0/1683 | 0/1605 → 0/1851 |
+| `deferred_tool_cache` | 1 | 0/1608 → 0/1686 | 0/1606 → 0/1855 |
+| `deferred_tool_cache` | 2 | 0/1606 → 0/1685 | 0/1605 → 0/1911 |
+| `first_tool_cache` | 1 | 0/1452 → 0/1644 | 0/1454 → 0/1768 |
+| `first_tool_cache` | 2 | 0/1456 → 0/1651 | 0/1453 → 0/1778 |
+| `inline_tool_cache` | 1 | 0/1605 → 1604/1645 | 0/1605 → 1632/1669 |
+| `inline_tool_cache` | 2 | 0/1607 → 1606/1647 | — |
+| `search_cache` | 1 | 0/1674 → 0/1886 | 0/1675 → 0/1946 |
+| `search_cache` | 2 | 0/1676 → 0/1871 | 0/1673 → 0/1927 |
 
 ## Checks that did not pass
-
-For `search_cache` the discovered call matched on all four trials. The
-failed condition was the required gain in cached tokens. For
-`inline_tool_cache` both routes reported reuse, but the answers did not
-establish visibility of both names alongside the reference label.
 
 - `default` · `output_limit` · `not_observed` · truncate at 1 · finish `length`, calls 0
 - `default` · `previous_response_id` · `rejected` · recall via previous_response_id (HTTP 400)
 - `direct` · `previous_response_id` · `rejected` · recall via previous_response_id (HTTP 400)
 - `default` · `prefix_cache` · `not_observed` · reuse at least half the original prompt · finish `stop`, calls 0
 - `direct` · `prefix_cache` · `not_observed` · reuse at least half the original prompt · finish `stop`, calls 0
+- `default` · `stable_tool_cache` · `inconclusive` · initial turn (control) · finish `tool_calls`, calls 1
 - `default` · `expanded_tool_cache` · `not_observed` · expected tool visibility and prefix reuse · finish `stop`, calls 0
 - `direct` · `expanded_tool_cache` · `not_observed` · expected tool visibility and prefix reuse · finish `stop`, calls 0
 - `default` · `deferred_tool_cache` · `not_observed` · expected tool visibility and prefix reuse · finish `stop`, calls 0
@@ -139,9 +137,9 @@ establish visibility of both names alongside the reference label.
 - `default` · `first_tool_cache` · `not_observed` · expected tool visibility and prefix reuse · finish `stop`, calls 0
 - `direct` · `first_tool_cache` · `not_observed` · expected tool visibility and prefix reuse · finish `stop`, calls 0
 - `default` · `inline_tool_cache` · `inconclusive` · expected tool visibility and prefix reuse (insufficient evidence) · finish `stop`, calls 0
-- `direct` · `inline_tool_cache` · `inconclusive` · expected tool visibility and prefix reuse (insufficient evidence) · finish `stop`, calls 0
-- `default` · `search_cache` · `not_observed` · call the newly discovered function · finish `tool_calls`, calls 1
-- `direct` · `search_cache` · `not_observed` · call the newly discovered function · finish `tool_calls`, calls 1
+- `direct` · `inline_tool_cache` · `inconclusive` · expected tool visibility and prefix reuse (insufficient evidence) · finish `stop`, calls 0, `inconclusive` · initial turn (control) · finish `tool_calls`, calls 1
+- `default` · `search_cache` · `not_observed` · reuse the prefix when calling the discovered function · finish `tool_calls`, calls 1
+- `direct` · `search_cache` · `not_observed` · reuse the prefix when calling the discovered function · finish `tool_calls`, calls 1
 - `default` · `replay_text_content` · `not_observed` · read code only in content · finish `stop`, calls 0
 - `direct` · `replay_text_content` · `not_observed` · read code only in content · finish `stop`, calls 0
 - `default` · `replay_text_content_only` · `not_observed` · read code only in content_only · finish `stop`, calls 0
@@ -171,12 +169,12 @@ establish visibility of both names alongside the reference label.
 ## Repeat the comparison
 
 From `packages/llm-client` with [both connections](../../CONNECTIONS.md)
-configured, use a fresh seed for cache tests.
+configured, use a fresh seed for cache tests. This runs the core survey
+and the three placement checks now included in the catalog.
 
 ```sh
-uv run examples/probe.py --transport responses --env default direct --temperature 0 --max-tokens 2048 --repeat 2 --markdown responses.md --json responses.json
+uv run examples/probe.py --transport responses --env direct default --temperature 0 --max-tokens 2048 --repeat 2 --markdown responses.md --json responses.json
 ```
 
-For matched synthetic labels, add `--seed 375210`. A reused seed may warm
-the cache. The probe requesting `previous_response_id` explicitly enables
-storage for synthetic data. No application handlers run.
+The probe requesting `previous_response_id` explicitly enables storage
+for synthetic data. No application handlers run.

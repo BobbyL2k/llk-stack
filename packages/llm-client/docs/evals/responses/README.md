@@ -3,7 +3,9 @@
 [Client transport](../../PROVIDERS.md#responses) · [Connections](../../CONNECTIONS.md) · [Verdict rules](../README.md#reading-the-results)
 
 See the [Hy4.1-Flash survey](../results/2026-12-31-hy41-flash-responses.md)
-and [placement follow-up](../results/2026-12-31-hy41-flash-placement.md).
+and [placement follow-up](../results/2026-12-31-hy41-flash-placement.md),
+plus focused comparisons on [Qwen3.8-Flash-Next](../results/2026-12-31-qwen38-flash-next-responses.md)
+and [Muse-Glimmer-1.5](../results/2026-12-31-muse-glimmer-15-responses.md).
 
 Run from the `llm-client` package. The default CLI transport remains Chat Completions.
 

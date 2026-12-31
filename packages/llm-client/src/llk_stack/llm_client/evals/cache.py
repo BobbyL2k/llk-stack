@@ -44,6 +44,42 @@ def _hit(cold: Answer, warm: Answer) -> bool | None:
     return count - prior >= size / 2
 
 
+def _reuse(first: Answer, second: Answer) -> bool | None:
+    """Demand a clear hit or miss on a long, initially cold prefix."""
+    counters = _counters(first, second)
+    if counters is None:
+        return None
+    size, prior, count = counters
+    if size < 1024 or prior > size * 0.2:
+        return None
+    if count <= size * 0.2:
+        return False
+    return True if count >= size * 0.8 else None
+
+
+def _placement(
+    case: str,
+    cold: Answer,
+    warm: Answer,
+    hits: dict[str, bool],
+    *,
+    expected: Literal["absent", "match"],
+) -> bool | None:
+    """Calibrate on stable and changed tools, then distinguish two prefix hypotheses."""
+    hit = _reuse(cold, warm)
+    if hit is None:
+        return None
+    if case in ("stable", "changed"):
+        return hit == (case == "stable")
+    hits[case] = hit
+    if case != "match":
+        return True
+    # Only an exclusive hit for the absent or exact definition is diagnostic.
+    if hits["decoy"] or hits["absent"] == hits["match"]:
+        return None
+    return hits[expected]
+
+
 def cache(mode: Literal["prefix", "identical", "continuation"]) -> Probe:
     async def run(t: Trial) -> None:
         code, prefix, ack = _history(t)

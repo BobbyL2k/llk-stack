@@ -2,7 +2,7 @@
 
 [`output_budget`](README.md) · [Shared verdict rules](README.md#reading-the-results)
 
-Will the route stop at 24 tokens via Chat Completions `max_tokens` or
+Will the route stop at 24 tokens via Chat Completions or Messages `max_tokens` or
 Responses `max_output_tokens`?
 
 ## Method

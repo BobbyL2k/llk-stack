@@ -1,7 +1,9 @@
 # Inspect a Chat Completions route
 
 For `POST /v1/responses`, use the [Responses catalog](responses/README.md)
-and pass `--transport responses` to the same CLI. Each transport has its
+and pass `--transport responses` to the same CLI. For `POST /v1/messages`
+use the [Messages catalog](messages/README.md) with `--transport messages`.
+Each transport has its
 own request shapes, output decoder and set of probes.
 
 Use the [probe CLI](../../examples/probe.py) from the `llm-client` package.
@@ -24,6 +26,10 @@ No function handlers are bound or executed.
 See the [Hy4.1-Flash results](results/2026-12-31-hy41-flash.md) for a live
 comparison and the [controlled comparison](../RESEARCH.md#behavioral-probe-validation)
 for an example with deliberately discarded fields.
+
+For Basalt, disregard cache measurements collected before 2026-12-31
+14:10 UTC, including placement inferences based on those measurements.
+See the [revalidation record](../RESEARCH.md#kv-cache-revalidation).
 
 ## Reading the results
 
@@ -68,6 +74,10 @@ can make the first observation inconclusive.
 
 For visibility tests the expected value appears only in the field being tested.
 Exact answers ignore surrounding whitespace and disallow extra tool calls.
+For context labels and Responses description-cost controls, a failed
+check notes whether all markers appeared in visible text without a call.
+This helps distinguish extra wording from a missing label. The note
+never changes a verdict or includes the marker.
 Structured calls require a `tool_calls` finish, function type, nonblank unique
 IDs and the expected decoded argument objects. Prose mentioning a function
 cannot satisfy a call check. Controls are separate sessions unless the probe

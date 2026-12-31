@@ -326,7 +326,7 @@ class NativeEndpoint:
         return answer(calls=tools) if tools else answer("NONE")
 
 
-def run(*names, edit=None, reply=None):
+def run(*names, edit=None, reply=None, cache_namespace=""):
     endpoint = NativeEndpoint()
     bodies = []
 
@@ -352,7 +352,10 @@ def run(*names, edit=None, reply=None):
             transport=httpx.MockTransport(wire),
         )
 
-    return asyncio.run(evaluate(open_client, select(names), seed=711)), bodies
+    results = asyncio.run(
+        evaluate(open_client, select(names), seed=711, cache_namespace=cache_namespace)
+    )
+    return results, bodies
 
 
 def test_positive_endpoint_supports_the_full_responses_catalog():
@@ -764,6 +767,18 @@ def test_search_placement_distinguishes_visibility_from_location(
     assert (location.status, cost.status) == (prefix, copies)
 
 
+def test_description_cost_uses_one_lookup_per_route():
+    def lookup_names(route):
+        _, requests = run("search_schema_copies", cache_namespace=route)
+        assert len(requests) == 9
+        names = {r["tools"][-1]["name"] for r in requests[1::4]}
+        (name,) = names
+        assert all(name in json.dumps(r) for r in requests[1:])
+        return name
+
+    assert lookup_names("direct") != lookup_names("gateway")
+
+
 def test_search_priming_uses_independent_prefixes_and_a_same_name_decoy():
     _, bodies = run("search_hoist_cache")
     primes, follows = bodies[1::2], bodies[2::2]
@@ -828,6 +843,28 @@ def test_lost_search_declaration_cannot_establish_placement(probe):
 
     findings, _ = run(probe, edit=drop)
     assert findings[-1].status == Status.INCONCLUSIVE
+
+
+@pytest.mark.parametrize(
+    "name,status",
+    [
+        ("late_system", Status.NOT_OBSERVED),
+        ("search_schema_copies", Status.INCONCLUSIVE),
+    ],
+)
+def test_extra_words_are_diagnosed_without_passing_or_disclosing_the_label(
+    name, status
+):
+    def verbose(body):
+        if len(body["input"]) > 1:
+            code = marker(json.dumps(body))
+            assert code != "UNKNOWN"
+            return answer("The answer is " + code)
+
+    findings, bodies = run(name, reply=verbose)
+    assert findings[-1].status == status
+    assert "all markers in text" in findings[-1].attempts[0].detail
+    assert marker(json.dumps(bodies[-1])) not in repr(findings)
 
 
 @pytest.mark.parametrize("kind", ["no_usage", "inconsistent", "ambiguous", "constant"])

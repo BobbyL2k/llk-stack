@@ -7,7 +7,7 @@ Are multiple function names visible to the model?
 ## Method
 
 Supply two tools with opaque names only under `tools[].function.name` on Chat
-Completions or `tools[].name` on Responses. Ask for a
+Completions or `tools[].name` on Responses and Messages. Ask for a
 comma-separated inventory without calling any function. Tool descriptions and messages
 contain neither name.
 
