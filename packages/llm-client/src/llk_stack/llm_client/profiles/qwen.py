@@ -1,13 +1,15 @@
-from collections.abc import Iterable, Iterator, Sequence
+import json
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Literal
 
 from ..core import Block, Instruction, Text, Thinking
+from ..tools import TOOL_BLOCKS, ToolBlocks, ToolCall, ToolDefinition, ToolResult
 from .base import ChatProfile, ChatState
 
 
 @dataclass(frozen=True)
-class Qwen38FlashNext(ChatProfile):
+class Qwen38FlashNext(ChatProfile[ToolBlocks]):
     """Qwen3.8-Flash-Next on servers accepting chat_template_kwargs.
 
     Unsupported instructions are rejected by default. "client" lowers them
@@ -32,6 +34,22 @@ class Qwen38FlashNext(ChatProfile):
         if not self.enable_thinking and self.reasoning_effort is not None:
             raise ValueError("Reasoning effort requires thinking to be enabled")
 
+    @property
+    def block_types(self) -> tuple[type[Block | ToolBlocks], ...]:
+        return (Instruction, Text, Thinking, *TOOL_BLOCKS)
+
+    def upfront_tool(self, block: Block | ToolBlocks) -> dict | None:
+        if isinstance(block, ToolDefinition):
+            return {
+                "type": "function",
+                "function": {
+                    "name": block.name,
+                    "description": block.description,
+                    "parameters": block.input_schema,
+                },
+            }
+        return None
+
     def options(self) -> dict[str, object]:
         options: dict[str, object] = {
             "chat_template_kwargs": {
@@ -43,24 +61,75 @@ class Qwen38FlashNext(ChatProfile):
             options["reasoning_effort"] = self.reasoning_effort
         return options
 
-    def decode(self, message: dict) -> tuple[Block, ...]:
-        answer = super().decode(message)
+    def decode(self, message: dict) -> tuple[Block | ToolBlocks, ...]:
+        blocks: list[Block | ToolBlocks] = []
         thinking = message.get("reasoning_content") or message.get("reasoning")
-        return (Thinking(thinking), *answer) if thinking else answer
+        if thinking:
+            blocks.append(Thinking(thinking))
+        if message["content"]:
+            blocks.append(Text("model", message["content"]))
+        for call in message.get("tool_calls") or ():
+            if call["type"] != "function":
+                raise ValueError("Expected a function call")
+            function = call["function"]
+            args = function["arguments"]
+            if isinstance(args, str):
+                args = json.loads(args)
+            blocks.append(ToolCall(call["id"], function["name"], args))
+        return tuple(blocks)
 
-    def can_extend(self, block: Block) -> bool:
-        return isinstance(block, Thinking)
+    def joins(self, previous: Block | ToolBlocks, block: Block | ToolBlocks) -> bool:
+        if isinstance(previous, Thinking):
+            return isinstance(block, ToolCall) or _model_text(block)
+        return isinstance(block, ToolCall) and (
+            isinstance(previous, ToolCall) or _model_text(previous)
+        )
 
-    def validate_append(self, state: ChatState, blocks: Sequence[Block]) -> None:
-        pending = isinstance(state.trailing, Thinking)
-        for index, block in enumerate(blocks):
-            if pending and not (isinstance(block, Text) and block.source == "model"):
+    def validate_append(
+        self, state: ChatState[ToolBlocks], blocks: Sequence[Block | ToolBlocks]
+    ) -> None:
+        previous = state.trailing
+        first = not state.messages
+        definitions_open = not state.messages or (
+            len(state.messages) == 1
+            and isinstance(previous, Instruction)
+            and previous.source == "system"
+        )
+        names = set()
+        ids = set()
+        pending = state.pending.copy()
+        for block in blocks:
+            if isinstance(previous, Thinking) and not self.joins(previous, block):
                 raise ValueError(
-                    "A Qwen Thinking block must be followed by model text."
+                    "A Qwen Thinking block must be followed by model text or a tool call."
                 )
-            pending = isinstance(block, Thinking)
-            first = not state.messages and index == 0
             if (
+                pending
+                and not isinstance(block, ToolResult)
+                and not (isinstance(previous, ToolCall) and isinstance(block, ToolCall))
+            ):
+                raise ValueError("Resolve pending tool calls before continuing")
+            if isinstance(block, ToolDefinition):
+                if not definitions_open:
+                    raise ValueError("Qwen requires upfront tool definitions")
+                if block.name in names or block.name in state.tools:
+                    raise ValueError(f"Duplicate tool definition: {block.name}")
+                names.add(block.name)
+                continue
+            if isinstance(block, ToolCall):
+                if block.name not in names and block.name not in state.tools:
+                    raise ValueError(f"Undeclared tool: {block.name}")
+                if block.id in ids or block.id in state.call_ids:
+                    raise ValueError(f"Duplicate tool call ID: {block.id}")
+                ids.add(block.id)
+                pending.add(block.id)
+            elif isinstance(block, ToolResult):
+                if block.call_id not in pending:
+                    raise ValueError(
+                        f"Unknown or resolved tool call ID: {block.call_id}"
+                    )
+                pending.remove(block.call_id)
+            elif (
                 self.instruction_policy == "strict"
                 and isinstance(block, Instruction)
                 and _unsupported(block, first)
@@ -69,47 +138,60 @@ class Qwen38FlashNext(ChatProfile):
                     f"Unsupported Qwen {block.source} instruction. Only a single "
                     "initial system instruction is allowed in strict mode."
                 )
+            definitions_open = (
+                first and isinstance(block, Instruction) and block.source == "system"
+            )
+            first = False
+            previous = block
 
-    def validate_generation(self, state: ChatState) -> None:
+    def validate_generation(self, state: ChatState[ToolBlocks]) -> None:
+        if state.pending:
+            raise ValueError("Resolve pending tool calls before generating")
+        if not state.messages:
+            raise ValueError("Cannot generate from tool definitions alone")
         if state.trailing is not None and state.trailing.kind == Thinking.kind:
             raise ValueError(
-                "Incomplete Qwen turn. Append model text after the Thinking block "
-                "or trim the block before generating."
+                "Incomplete Qwen turn. Append model text or a tool call "
+                "after the Thinking block, or trim it before generating."
             )
 
-    def messages(
-        self, blocks: Iterable[Block], *, at_start: bool = True
-    ) -> Iterator[dict]:
-        """Pair reasoning with the following answer in a single assistant message."""
-        pending = None
-        for block in blocks:
-            first = at_start
-            at_start = False
-            if pending is not None:
-                if isinstance(block, Text) and block.source == "model":
-                    pending["content"] = block.text
-                    yield pending
-                    pending = None
-                    continue
-                yield pending
-                pending = None
+    def encode_group(self, group: Sequence[Block | ToolBlocks], *, first: bool) -> dict:
+        head = group[0]
+        if isinstance(head, ToolResult):
+            return {
+                "role": "tool",
+                "tool_call_id": head.call_id,
+                "content": head.content,
+            }
+        if isinstance(head, Instruction):
+            message = self.encode(head)
+            if self.instruction_policy == "client" and _unsupported(head, first):
+                message["role"] = "user"
+            return message
+        if isinstance(head, Text) and head.source == "user":
+            return self.encode(head)
+        message: dict = {"role": "assistant", "content": ""}
+        for block in group:
             if isinstance(block, Thinking):
-                pending = {
-                    "role": "assistant",
-                    "content": "",
-                    "reasoning_content": block.text,
-                }
-            else:
-                message = self.encode(block)
-                if (
-                    self.instruction_policy == "client"
-                    and isinstance(block, Instruction)
-                    and _unsupported(block, first)
-                ):
-                    message["role"] = "user"
-                yield message
-        if pending is not None:
-            yield pending
+                message["reasoning_content"] = block.text
+            elif isinstance(block, Text):
+                message["content"] = block.text
+            elif isinstance(block, ToolCall):
+                message.setdefault("tool_calls", []).append(
+                    {
+                        "id": block.id,
+                        "type": "function",
+                        "function": {
+                            "name": block.name,
+                            "arguments": block.arguments_json,
+                        },
+                    }
+                )
+        return message
+
+
+def _model_text(block: Block | ToolBlocks) -> bool:
+    return isinstance(block, Text) and block.source == "model"
 
 
 def _unsupported(block: Instruction, first: bool) -> bool:

@@ -209,6 +209,13 @@ search. Preserve that item during manual replay.
 
 > Tools in an `additional_tools` item become available only after that item appears in the input.
 
+**O1a · [Client-executed search](https://developers.openai.com/api/docs/guides/tools-tool-search) · Retrieved 2026-12-31**
+
+> `tool_search_output.tools` lists the tools a search loaded.
+
+The client can supply previously undeclared functions. Compare D2 and H2
+for dedicated output items versus nested result parts.
+
 **O2 · [Prompt caching](https://developers.openai.com/api/docs/guides/prompt-caching) · Retrieved 2026-12-31**
 
 The hosted service describes prefix stability without prescribing an exact
@@ -292,3 +299,41 @@ neither the role's authority nor the server's insertion point. A separate
 synthetic reasoning probe reported 58 prompt tokens without prior reasoning
 and 139 with either supported field individually. These tests do not establish
 where the gateway inserts tools. No Qwen4 endpoint was tested.
+
+
+## Local type checking
+
+**T1 · [Block extension tests](../tests/test_extensions.py) · Tested 2026-12-31**
+
+With ty 1.5.0, a synthetic profile accepts its own extra block alongside
+core blocks. Removing the expected-error comments produced these excerpts
+from the diagnostics for incompatible append and replay calls.
+
+```text
+Expected `Block`, found `ExampleHint`
+Expected `Ledger[Never]`, found `Ledger[ExampleHint]`
+```
+
+Run `ty check --error unused-ignore-comment` to catch a negative test that
+stops producing its expected diagnostic. This experiment used an in-memory
+mock transport and no model-specific SDK.
+
+### Local Qwen manual tool call
+
+**T2 · [Inventory example](../examples/tool_calling.py) · Tested 2026-12-31**
+
+A local Qwen3.8-Flash-Next request returned a function call with a string
+of JSON arguments and no visible content field. The following excerpt
+shows the finish reason and message keys recorded by the probe.
+
+```text
+tool_calls ['role', 'reasoning', 'reasoning_details', 'tool_calls']
+```
+
+The example supplied the matching result ID and resumed generation.
+Observed output from the first run with synthetic inventory follows.
+
+```text
+stock('A-100') returned 12
+12 units
+```

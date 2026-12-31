@@ -5,8 +5,8 @@
 Use the row for the **model and interface together**. A reference encoder
 shows what can be rendered. A hosted endpoint may accept a narrower set of
 fields. This matrix describes upstream behavior as reviewed on 2026-12-31.
-The library currently implements text Chat Completions and the Qwen3.8
-profile. Tool execution and the other profiles remain proposals.
+The Qwen3.8 profile supports text and [manual tool calls](TOOLS.md) via Chat
+Completions. Automatic dispatch and the other profiles remain proposals.
 
 ## Tool availability
 

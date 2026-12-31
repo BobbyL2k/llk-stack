@@ -39,9 +39,9 @@ describes the thinking controls.
   is enabled. Leave it unset to use the server default.
 - The profile reads `reasoning_content` or `reasoning` into a `Thinking`
   block. On replay it pairs that block with the answer in one assistant
-  message. After `Thinking`, only model text may follow, even across
-  appends. All policies reject generation until the caller supplies that
-  text or trims the block. Serialized ledgers contain the
+  message. A `Thinking` block can be followed by model text or a tool call.
+  Generation stays blocked while thinking is incomplete or tool results
+  are outstanding. Serialized ledgers contain the
   thinking text even though `result.text` excludes it.
 
 The [reference template](https://huggingface.co/Qwen/Qwen3.8-Flash-Next/blob/main/chat_template.jinja)
@@ -55,6 +55,11 @@ how the profile handles developer instructions and later system instructions.
 | `"api"` | Send the original role and let the server decide how to handle it. |
 
 Both permissive policies preserve the original instruction in the ledger.
+
+The Qwen profile supports [manual tool calls](TOOLS.md). It renders upfront
+definitions in declaration order and rejects late definitions. Adjacent
+thinking, optional model text, and calls form a single assistant message.
+Each result is a separate tool message with its matching call ID.
 
 ### Qwen4 research
 
@@ -94,9 +99,50 @@ implement a Hy4.1 profile.
 ### Native state and branching
 
 ChatCompletion caches encoded messages. A fork copies the lists of references
-and shares immutable blocks and encoded bytes. Trimming can discard a suffix
-directly when each block maps to a separate message. If blocks were grouped,
-the client rebuilds the retained prefix.
+and shares immutable blocks and encoded bytes. Trimming rebuilds the retained
+prefix for histories with tool definitions or grouped messages. Otherwise
+the client discards the suffix directly.
+
+## Typed block extensions
+
+A profile can declare `ChatProfile[MyHint]` or a union such as
+`ChatProfile[MyHint | MyAttachment]`. The types in this union must derive from
+`ExtensionBlock`. Implement encoding and decoding for the profile's format.
+The [test profile](../tests/test_extensions.py) shows this with a synthetic
+hint. No production model needs that hint.
+
+- `ChatCompletion` infers the block union from the profile. Its sessions
+  accept `Block | B`. The default `B` is `Never`, leaving only core blocks.
+  Forks, results, and exported ledgers carry the same type.
+- Declare the supported classes in `block_types`. The generic chat profile
+  supports `Instruction` and `Text`. The Qwen profile also accepts `Thinking` and `ToolBlocks`.
+  The runtime check can restrict even core blocks that share a static type.
+- Give each extension a unique, namespaced `kind`. Use a frozen dataclass
+  with JSON-compatible constructor fields and validate them on construction.
+  To restore it, supply `Ledger.from_bytes(data, extensions=(MyHint,))`.
+  No classes are imported from names in the serialized data.
+
+### Checking compatibility
+
+Pass the target's `block_set` to a live session or an immutable ledger.
+The profile provides it without opening a connection. A configured
+`ChatCompletion` client also exposes its effective `block_set`.
+
+```python
+target = Qwen38FlashNext(instruction_policy="strict").block_set
+can_replay = session.compatible(target)
+```
+
+Compatibility checks the blocks actually present and the target's append
+rules for the whole history. It does not contact the server or re-encode
+messages. A later system instruction fails strict Qwen validation but passes
+under the API policy. A trailing thinking block is valid history even though
+the session cannot generate until the caller completes or trims it.
+
+Use `snapshot.for_target(client.block_set)` when handing a broadly typed
+ledger to a narrower client. This validates the snapshot, returns the same
+object with the target's type, and raises on mismatch. The check never
+drops or rewrites blocks. A live session can change after a boolean check.
 
 ## Other integration options
 

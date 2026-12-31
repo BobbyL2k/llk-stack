@@ -1,11 +1,11 @@
 # Tool definitions across providers
 
-[Client design](DESIGN.md) · [Tool calling proposal](TOOLS.md) · [Research appendix](RESEARCH.md) · [Capability matrix](CAPABILITIES.md)
+[Client design](DESIGN.md) · [Tool calling guide](TOOLS.md) · [Research appendix](RESEARCH.md) · [Capability matrix](CAPABILITIES.md)
 
 **Keep one `ToolDefinition` block per tool, in declaration order.** A backend
 can group adjacent definitions into one native item. It must preserve where
 each tool first becomes available. These are research findings about custom
-functions and proposed library behavior. The client does not implement them yet.
+functions. The Qwen3.8 profile implements upfront declarations and manual calls.
 
 ## Where do initial tool definitions appear?
 

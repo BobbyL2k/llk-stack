@@ -1,8 +1,21 @@
 import json
 from abc import ABC, abstractmethod
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass, field
-from typing import ClassVar, Literal, Self, overload
+from typing import (
+    TYPE_CHECKING,
+    ClassVar,
+    Generic,
+    Literal,
+    Never,
+    Self,
+    TypeVar,
+    cast,
+    overload,
+)
+
+if TYPE_CHECKING:
+    from .tools import ToolCall
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,26 +57,93 @@ type Block = Instruction | Text | Thinking
 
 
 @dataclass(frozen=True, slots=True)
-class Ledger:
-    blocks: tuple[Block, ...] = ()
+class ExtensionBlock:
+    """Base for frozen, JSON-compatible blocks with a distinct kind."""
+
+    kind: ClassVar[str] = ""
+
+    def to_fields(self) -> dict:
+        return asdict(self)
+
+    @classmethod
+    def extension_kind(cls) -> str:
+        if not cls.kind or cls.kind in (Text.kind, Instruction.kind, Thinking.kind):
+            raise ValueError("Expected a distinct extension kind")
+        return cls.kind
+
+
+@dataclass(frozen=True, slots=True)
+class BlockSet[B: ExtensionBlock = Never]:
+    """Accepted block classes and optional constraints on their order."""
+
+    types: tuple[type[Block | B], ...]
+    validate_history: Callable[[Sequence[Block | B]], None] | None = None
+
+    def validate_types(self, blocks: Sequence[Block | ExtensionBlock]) -> None:
+        for index, block in enumerate(blocks):
+            if type(block) not in self.types:
+                raise TypeError(f"Unsupported block at index {index}: {block.kind}")
+
+    def validate(self, blocks: Sequence[Block | ExtensionBlock]) -> None:
+        self.validate_types(blocks)
+        if self.validate_history is not None:
+            self.validate_history(cast("Sequence[Block | B]", blocks))
+
+    def accepts(self, blocks: Sequence[Block | ExtensionBlock]) -> bool:
+        try:
+            self.validate(blocks)
+        except TypeError, ValueError:
+            return False
+        return True
+
+
+# A frozen snapshot with fewer block kinds can be replayed on a wider profile.
+B_co = TypeVar("B_co", bound=ExtensionBlock, covariant=True, default=Never)
+
+
+@dataclass(frozen=True, slots=True)
+class Ledger(Generic[B_co]):
+    blocks: tuple[Block | B_co, ...] = ()
 
     def __post_init__(self):
         if not isinstance(self.blocks, tuple) or not all(
-            isinstance(b, (Text, Instruction, Thinking)) for b in self.blocks
+            isinstance(b, (Text, Instruction, Thinking, ExtensionBlock))
+            for b in self.blocks
         ):
             raise ValueError("Expected a tuple of blocks")
 
-    def replace(self, start: int, stop: int, *blocks: Block) -> Ledger:
+    def replace[T: ExtensionBlock = Never](
+        self, start: int, stop: int, *blocks: Block | T
+    ) -> Ledger[B_co | T]:
         if not 0 <= start <= stop <= len(self.blocks):
             raise IndexError("Invalid block range")
         return Ledger(self.blocks[:start] + blocks + self.blocks[stop:])
 
+    def compatible[T: ExtensionBlock](self, target: BlockSet[T]) -> bool:
+        """Whether the target accepts this snapshot as history."""
+        return target.accepts(self.blocks)
+
+    def for_target[T: ExtensionBlock](self, target: BlockSet[T]) -> Ledger[T]:
+        """Validate and narrow this immutable snapshot without rewriting it."""
+        target.validate(self.blocks)
+        return cast("Ledger[T]", self)
+
     def to_bytes(self) -> bytes:
-        items = [dict(kind=b.kind, **asdict(b)) for b in self.blocks]
+        items = []
+        for b in self.blocks:
+            kind = b.extension_kind() if isinstance(b, ExtensionBlock) else b.kind
+            fields = b.to_fields() if isinstance(b, ExtensionBlock) else asdict(b)
+            items.append(dict(kind=kind, **fields))
         return json.dumps({"version": 1, "blocks": items}, ensure_ascii=False).encode()
 
-    @classmethod
-    def from_bytes(cls, data: bytes) -> Ledger:
+    @staticmethod
+    def from_bytes[T: ExtensionBlock = Never](
+        data: bytes, *, extensions: tuple[type[T], ...] = ()
+    ) -> Ledger[T]:
+        """Only reconstruct extra kinds explicitly supplied by the caller."""
+        decoders = {ext.extension_kind(): ext for ext in extensions}
+        if len(decoders) != len(extensions):
+            raise ValueError("Duplicate extension kind")
         obj = json.loads(data)
         if (
             not isinstance(obj, dict)
@@ -71,7 +151,7 @@ class Ledger:
             or not isinstance(obj.get("blocks"), list)
         ):
             raise ValueError("Unsupported ledger format")
-        blocks: list[Block] = []
+        blocks: list[Block | T] = []
         for item in obj["blocks"]:
             match item:
                 case {"kind": "text", "source": source, "text": text}:
@@ -80,9 +160,11 @@ class Ledger:
                     blocks.append(Instruction(source, text))
                 case {"kind": "thinking", "source": "model", "text": str(text)}:
                     blocks.append(Thinking(text))
+                case {"kind": str(kind), **fields} if kind in decoders:
+                    blocks.append(decoders[kind](**fields))
                 case _:
                     raise ValueError("Invalid ledger block")
-        return cls(tuple(blocks))
+        return Ledger(tuple(blocks))
 
 
 @dataclass(frozen=True, slots=True)
@@ -94,18 +176,24 @@ class Usage:
 
 
 @dataclass(frozen=True, slots=True)
-class Result:
-    blocks: tuple[Block, ...]
+class Result[B: ExtensionBlock = Never]:
+    blocks: tuple[Block | B, ...]
     finish_reason: str
     usage: Usage
+
+    @property
+    def calls(self) -> tuple[ToolCall, ...]:
+        from .tools import ToolCall
+
+        return tuple(b for b in self.blocks if isinstance(b, ToolCall))
 
     @property
     def text(self) -> str:
         return "".join(b.text for b in self.blocks if isinstance(b, Text))
 
 
-class Client[P](ABC):
-    """P is the complete native state of one session.
+class Client[P, B: ExtensionBlock = Never](ABC):
+    """P is the native session state. B covers shared feature or model-specific blocks.
 
     Updates may reuse mutable state, but must leave it unchanged on failure
     or cancellation. Forks must be isolated before either session writes.
@@ -115,21 +203,21 @@ class Client[P](ABC):
     def initial_state(self) -> P: ...
 
     @abstractmethod
-    def append(self, state: P, blocks: Sequence[Block]) -> P:
+    def append(self, state: P, blocks: Sequence[Block | B]) -> P:
         """Apply only the new blocks and return the resulting state."""
         ...
 
     @abstractmethod
     def fork_state(self, state: P) -> P: ...
 
-    def trim_state(self, state: P, blocks: Sequence[Block], n: int) -> P:
+    def trim_state(self, state: P, blocks: Sequence[Block | B], n: int) -> P:
         """Keep the first n blocks. Treat the full session history as read-only."""
         return self.append(self.initial_state(), blocks[:n])
 
     @abstractmethod
     async def generate(
         self, state: P, max_output_tokens: int | None
-    ) -> tuple[Result, P]:
+    ) -> tuple[Result[B], P]:
         """Return the result and state already including the generated output."""
         ...
 
@@ -141,53 +229,70 @@ class Client[P](ABC):
     async def __aexit__(self, *exc):
         await self.aclose()
 
-    def session(self, history: Ledger = Ledger()) -> Session[P]:
+    def session(self, history: Ledger[B] = Ledger()) -> Session[P, B]:
         session = Session(self, self.initial_state())
         session.append(*history.blocks)
         return session
 
 
-class _BlockView(Sequence[Block]):
-    def __init__(self, blocks: list[Block]):
+class _BlockView[B: ExtensionBlock](Sequence[Block | B]):
+    def __init__(self, blocks: list[Block | B]):
         self._blocks = blocks
 
     def __len__(self) -> int:
         return len(self._blocks)
 
     @overload
-    def __getitem__(self, index: int) -> Block: ...
+    def __getitem__(self, index: int) -> Block | B: ...
     @overload
-    def __getitem__(self, index: slice) -> Sequence[Block]: ...
-    def __getitem__(self, index: int | slice) -> Block | Sequence[Block]:
+    def __getitem__(self, index: slice) -> Sequence[Block | B]: ...
+    def __getitem__(self, index: int | slice) -> Block | B | Sequence[Block | B]:
         return self._blocks[index]
 
 
-class Session[P]:
-    def __init__(self, client: Client[P], state: P):
+class Session[P, B: ExtensionBlock = Never]:
+    def __init__(self, client: Client[P, B], state: P):
         self._client = client
-        self._blocks: list[Block] = []
+        self._blocks: list[Block | B] = []
         self._state = state
         self._busy = False
 
     @property
-    def blocks(self) -> Sequence[Block]:
+    def blocks(self) -> Sequence[Block | B]:
         """Live read-only history. Save len(session.blocks) to trim back later."""
         return _BlockView(self._blocks)
+
+    @property
+    def pending_calls(self) -> tuple[ToolCall, ...]:
+        """Unanswered calls in request order, including after restoring a ledger."""
+        from .tools import ToolCall, ToolResult
+
+        pending = {}
+        for block in self._blocks:
+            if isinstance(block, ToolCall):
+                pending[block.id] = block
+            elif isinstance(block, ToolResult):
+                pending.pop(block.call_id, None)
+        return tuple(pending.values())
 
     def _check_idle(self) -> None:
         if self._busy:
             raise RuntimeError("Generation already in progress")
 
-    def append(self, *blocks: Block) -> None:
+    def append(self, *blocks: Block | B) -> None:
         self._check_idle()
         if blocks:
             self._state = self._client.append(self._state, blocks)
             self._blocks.extend(blocks)
 
-    def export(self) -> Ledger:
+    def compatible[T: ExtensionBlock](self, target: BlockSet[T]) -> bool:
+        """Check current history without copying it or invoking the target."""
+        return target.accepts(self.blocks)
+
+    def export(self) -> Ledger[B]:
         return Ledger(tuple(self._blocks))
 
-    def fork(self) -> Session[P]:
+    def fork(self) -> Session[P, B]:
         """Branch from the current history using the same client."""
         self._check_idle()
         branch = Session(self._client, self._client.fork_state(self._state))
@@ -203,7 +308,7 @@ class Session[P]:
             self._state = self._client.trim_state(self._state, self.blocks, n)
             del self._blocks[n:]
 
-    async def generate(self, *, max_output_tokens: int | None = None) -> Result:
+    async def generate(self, *, max_output_tokens: int | None = None) -> Result[B]:
         self._check_idle()
         if not self._blocks:
             raise ValueError("Empty context")

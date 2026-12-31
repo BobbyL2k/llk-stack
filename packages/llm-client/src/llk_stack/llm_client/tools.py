@@ -1,0 +1,100 @@
+"""Shared tool blocks. Schemas and arguments are copied at the JSON boundary."""
+
+import json
+from dataclasses import dataclass
+from typing import ClassVar
+
+from .core import ExtensionBlock
+
+
+def _required(value: str, field: str) -> None:
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"Expected nonempty {field}")
+
+
+def _object(value: dict) -> str:
+    if not isinstance(value, dict):
+        raise TypeError("Expected a JSON object")
+    return json.dumps(value, ensure_ascii=False, allow_nan=False)
+
+
+@dataclass(frozen=True, slots=True, init=False)
+class ToolDefinition(ExtensionBlock):
+    kind: ClassVar[str] = "tool_definition"
+    source: ClassVar[str] = "harness"
+    name: str
+    description: str
+    _input: str
+    _output: str | None
+
+    def __init__(
+        self,
+        name: str,
+        description: str,
+        input_schema: dict,
+        output_schema: dict | None = None,
+    ):
+        _required(name, "tool name")
+        _required(description, "description")
+        object.__setattr__(self, "name", name)
+        object.__setattr__(self, "description", description)
+        object.__setattr__(self, "_input", _object(input_schema))
+        object.__setattr__(
+            self, "_output", None if output_schema is None else _object(output_schema)
+        )
+
+    @property
+    def input_schema(self) -> dict:
+        return json.loads(self._input)
+
+    @property
+    def output_schema(self) -> dict | None:
+        return None if self._output is None else json.loads(self._output)
+
+    def to_fields(self) -> dict:
+        return {
+            "name": self.name,
+            "description": self.description,
+            "input_schema": self.input_schema,
+            "output_schema": self.output_schema,
+        }
+
+
+@dataclass(frozen=True, slots=True, init=False)
+class ToolCall(ExtensionBlock):
+    kind: ClassVar[str] = "tool_call"
+    source: ClassVar[str] = "model"
+    id: str
+    name: str
+    arguments_json: str
+
+    def __init__(self, id: str, name: str, arguments: dict):
+        _required(id, "tool call ID")
+        _required(name, "tool name")
+        object.__setattr__(self, "id", id)
+        object.__setattr__(self, "name", name)
+        object.__setattr__(self, "arguments_json", _object(arguments))
+
+    @property
+    def arguments(self) -> dict:
+        return json.loads(self.arguments_json)
+
+    def to_fields(self) -> dict:
+        return {"id": self.id, "name": self.name, "arguments": self.arguments}
+
+
+@dataclass(frozen=True, slots=True)
+class ToolResult(ExtensionBlock):
+    kind: ClassVar[str] = "tool_result"
+    source: ClassVar[str] = "tool"
+    call_id: str
+    content: str
+
+    def __post_init__(self):
+        _required(self.call_id, "tool call ID")
+        if not isinstance(self.content, str):
+            raise TypeError("Expected text tool result")
+
+
+type ToolBlocks = ToolDefinition | ToolCall | ToolResult
+TOOL_BLOCKS = (ToolDefinition, ToolCall, ToolResult)

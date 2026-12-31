@@ -5,7 +5,7 @@ it when you need to save, edit, or move it.**
 
 See [Provider integrations and profiles](PROVIDERS.md) for client setup,
 model-specific behavior, and examples of native state. The [tool calling
-proposal](TOOLS.md) covers manual and automatic execution. See [tool definitions
+guide](TOOLS.md) covers manual invocation and proposed automation. See [tool definitions
 across providers](TOOL_DEFINITIONS.md) for schemas, ordering, and late loading.
 Compare [model and provider capabilities](CAPABILITIES.md).
 See the [research appendix](RESEARCH.md) for dated source excerpts.
@@ -17,7 +17,7 @@ bound to one backend. Appending a block updates the conversation and gives
 the backend a chance to extend its prepared input. Generating appends the
 model's output to that same conversation.
 
-- **Ledger** is the portable value. It records ordered, immutable blocks,
+- **Ledger** stores the caller’s intent as ordered, immutable blocks,
   independent of any SDK. A snapshot can be serialized or
   reorganized without a live client.
 - **Session** owns one conversation's current ledger and reusable native
@@ -95,8 +95,10 @@ pass `session.export()` directly to another client without serializing it.
 
 ## 3. Updating native state
 
-In `Client[P]` and `Session[P]`, `P` represents the entire native state of
-one session. The provider controls how it groups blocks and updates state.
+In `Client[P, B]` and `Session[P, B]`, `P` represents the entire native state
+of one session. The optional `B` identifies [shared or model-specific block types](PROVIDERS.md#typed-block-extensions)
+accepted by this profile. Check [target compatibility](PROVIDERS.md#checking-compatibility)
+before moving history between profiles.
 A profile can adapt the request to a model's conventions while preserving
 the original ledger. See [provider examples](PROVIDERS.md).
 
