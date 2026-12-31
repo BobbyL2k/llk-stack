@@ -1,24 +1,14 @@
 """Run with uv run examples/local.py from the llm-client package."""
 
 import asyncio
-import os
-from pathlib import Path
 
-from dotenv import load_dotenv
+from _connection import example_client
 
-from llk_stack.llm_client.backends.chat_completion import ChatCompletion
 from llk_stack.llm_client.core import Instruction, Ledger, Text
-from llk_stack.llm_client.profiles.qwen import Qwen38FlashNext
 
 
 async def main() -> None:
-    load_dotenv(Path(__file__).resolve().parents[1] / ".env")
-    async with ChatCompletion(
-        base_url=os.environ["BASE_URL"],
-        model=os.environ["MODEL_ID"],
-        profile=Qwen38FlashNext(),
-        api_key=os.environ["API_KEY"],
-    ) as client:
+    async with example_client() as client:
         session = client.session()
         session.append(
             Instruction("system", "Respond with just the answer."),

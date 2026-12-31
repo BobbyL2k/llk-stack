@@ -8,8 +8,10 @@
       "program": "${workspaceFolder}/examples/local.py",
       "cwd": "${workspaceFolder}",
       "python": "${workspaceFolder}/.venv/bin/python",
-      "envFile": "${workspaceFolder}/.env",
-      "console": "integratedTerminal"
+      "console": "integratedTerminal",
+      "env": {
+        "LLM_ENV": "${input:llmEnv}"
+      }
     },
     {
       "name": "Debug llm-client tool_calling.py",
@@ -18,8 +20,10 @@
       "program": "${workspaceFolder}/examples/tool_calling.py",
       "cwd": "${workspaceFolder}",
       "python": "${workspaceFolder}/.venv/bin/python",
-      "envFile": "${workspaceFolder}/.env",
-      "console": "integratedTerminal"
+      "console": "integratedTerminal",
+      "env": {
+        "LLM_ENV": "${input:llmEnv}"
+      }
     },
     {
       "name": "Debug llm-client tool_calling_auto.py",
@@ -28,8 +32,10 @@
       "program": "${workspaceFolder}/examples/tool_calling_auto.py",
       "cwd": "${workspaceFolder}",
       "python": "${workspaceFolder}/.venv/bin/python",
-      "envFile": "${workspaceFolder}/.env",
-      "console": "integratedTerminal"
+      "console": "integratedTerminal",
+      "env": {
+        "LLM_ENV": "${input:llmEnv}"
+      }
     },
     {
       "name": "Debug llm-client tool_calling_hybrid.py",
@@ -38,8 +44,18 @@
       "program": "${workspaceFolder}/examples/tool_calling_hybrid.py",
       "cwd": "${workspaceFolder}",
       "python": "${workspaceFolder}/.venv/bin/python",
-      "envFile": "${workspaceFolder}/.env",
-      "console": "integratedTerminal"
+      "console": "integratedTerminal",
+      "env": {
+        "LLM_ENV": "${input:llmEnv}"
+      }
+    }
+  ],
+  "inputs": [
+    {
+      "id": "llmEnv",
+      "type": "promptString",
+      "description": "Connection name (default for .env, direct for .env.direct)",
+      "default": "default"
     }
   ]
 }

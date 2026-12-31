@@ -7,6 +7,7 @@ See [Provider integrations and profiles](PROVIDERS.md) for client setup,
 model-specific behavior, and examples of native state. The [tool calling
 guide](TOOLS.md) covers manual and automatic invocation. See [tool definitions
 across providers](TOOL_DEFINITIONS.md) for schemas, ordering, and late loading.
+See [example connections](CONNECTIONS.md) for local setup.
 Compare [model and provider capabilities](CAPABILITIES.md).
 See the [research appendix](RESEARCH.md) for dated source excerpts.
 

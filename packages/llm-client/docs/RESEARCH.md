@@ -285,6 +285,11 @@ adjacent parts. Separate excerpts follow.
 
 ## Local observations
 
+The deployment operator supplied the versions for the local tests below.
+The gateway was **Bifrost v1.6.6**. Qwen3.8-Flash-Next (QFN) ran on
+**Basalt v0.8.0** during the earlier tests. Hy4.1-Flash ran on
+**Basalt v0.12.0** for both the gateway and direct tests.
+
 Recorded 2026-12-31 from earlier tests of the configured Qwen3.8 gateway.
 These are session observations, separate from the published contracts.
 The two synthetic instruction probes returned the following test output.
@@ -322,8 +327,8 @@ mock transport and no model-specific SDK.
 
 **T2 · [Inventory example](../examples/tool_calling.py) · Tested 2026-12-31**
 
-A local Qwen3.8-Flash-Next request returned a function call with a string
-of JSON arguments and no visible content field. The following excerpt
+Basalt v0.8.0 served Qwen3.8-Flash-Next through Bifrost v1.6.6. The model
+returned a function call with a string of JSON arguments and no visible content field. The following excerpt
 shows the finish reason and message keys recorded by the probe.
 
 ```text
@@ -337,3 +342,131 @@ Observed output from the first run with synthetic inventory follows.
 stock('A-100') returned 12
 12 units
 ```
+
+### Hy4.1-Flash local feature tests
+
+**H4 · Local `GET /v1/models` and `POST /v1/chat/completions` · Tested 2026-12-31**
+
+The Hy4.1-Flash probes used Bifrost v1.6.6 and Basalt v0.12.0 with
+temperature zero, synthetic data and non-streaming requests.
+Quoted response values below are verbatim. Token counts are server-reported.
+
+| Probe | Observed output |
+| --- | --- |
+| 17 × 23, default and `high` | Both returned `391` with separate `reasoning`, 58 completion tokens each. |
+| Same prompt, `no_think` | `391`, 2 completion tokens, no reasoning field. |
+| Later system instruction requesting a prefix and uppercase | `BLUE: ORCHID` |
+| Stock and price in one generation | `tool_calls`, distinct IDs, both entries had `index: 0`. Reasoning present, content absent. |
+| Replayed assistant turn, price before stock, matched by ID | `Yes — **2 units are available** (12 in stock).` and `**Total USD price for 2 units:** $10.00 (2 × $5.00/unit).` |
+
+**H5 · Synthetic reasoning replay · Tested 2026-12-31**
+
+Inserted a synthetic warehouse code solely into the previous assistant
+tool-call message, followed by a tool result containing only the quantity
+and instructions. With `high`, both `reasoning` and `reasoning_content`
+tested separately yielded 258 prompt tokens and the following answer.
+
+```text
+Warehouse code: BIRCH-749
+Quantity: 17
+```
+
+Omitting the field yielded 242 prompt tokens and `Warehouse code: UNKNOWN`.
+With `no_think` all three variants reported `UNKNOWN`. This checks visibility
+during a tool loop. A separate text-only replay with tools defined gave
+`UNKNOWN` for `reasoning` and hit the 400-token limit with visible role
+markup for `reasoning_content`. Do not assume reliable recall across arbitrary
+turns or infer KV cache reuse from these tests.
+
+**H6 · Tool discovery controls · Tested 2026-12-31**
+
+Compared tool results after a synthetic `search_tools` call. The new
+function was absent from initial tools. The follow-up requested the exact
+discovered name with `no_think`. All requests returned HTTP 200.
+
+| Tool result content | Prompt tokens | Verbatim answer |
+| --- | ---: | --- |
+| Empty string | 251 | `EMPTY` |
+| Array containing a `tool_search_output` part with a wrapped function in `tools` | 251 | `EMPTY` |
+| Same function array serialized as text | 319 | `shelf_nimbus_742` |
+
+In a separate live search loop the model repeatedly called `search_tools`
+after the structured result. Its second response included the following.
+
+> The first query returned no results. Let me try a few alternative searches.
+
+Text made the name readable, but a request to invoke the new function
+produced another search. With the function declared upfront, toggling
+`function.defer_loading` between true and false produced 261 prompt tokens
+and the same tool list in each case.
+
+```text
+search_tools
+shelf_nimbus_742
+```
+
+### Direct Basalt tests
+
+**H8 · Basalt `GET /v1/models` and `POST /v1/chat/completions` · Tested 2026-12-31**
+
+Basalt v0.12.0 listed `Hy4.1-Flash`. Repeated H4–H7 directly at temperature zero
+without streaming, then repeated the H7 controls through the gateway.
+Backticks below quote response values. Token counts come from usage fields.
+
+Direct generation returned `391` for all three modes. Default and `high`
+returned `reasoning_content` and 58 completion tokens. The gateway exposed
+`reasoning` and `reasoning_details`. Direct `no_think` used two completion
+tokens and omitted reasoning. The later system instruction produced
+`BLUE: ORCHID`. Parallel stock and price calls had distinct IDs, null
+content and no index field. Returning results in reverse order reproduced
+the H5 answer including `$10.00`.
+
+**H9 · Reasoning replay on direct Basalt · Tested 2026-12-31**
+
+With H6's search tool and `high`, either prior reasoning field increased
+the prompt from 242 to 258 tokens. Both runs requested another search for
+`warehouse code`. With `no_think`, all three inputs used 245 prompt tokens
+and returned `UNKNOWN` for the code.
+
+To separate recall from search behavior, repeated with a stock lookup,
+one synthetic tool result and a request to report the code and quantity.
+Only the prior assistant reasoning carried the synthetic code.
+
+| Prior field under `high` | Prompt tokens | Verbatim answer |
+| --- | ---: | --- |
+| `reasoning` | 273 | `BIRCH-749 17` |
+| `reasoning_content` | 273 | `BIRCH-749 17` |
+| Neither | 257 | `UNKNOWN 17` |
+
+**H10 · Tool visibility and discovery · Tested 2026-12-31**
+
+Repeated the H7 visibility prompt with `search_tools` and a second
+function. Each number is a prompt token count.
+
+| Second function | Direct Basalt | Gateway |
+| --- | ---: | ---: |
+| Omitted | 204 | Untested |
+| `function.defer_loading: true` | 204 | 261 |
+| `function.defer_loading: false` | 261 | 261 |
+
+Direct omission and deferral both yielded a `search_tools` call with
+arguments `{"query": "*"}`. Both gateway settings and direct eager loading
+yielded the two names quoted in H7. The gateway path loses the effect of
+deferral. This comparison does not identify the exact transformation.
+
+Direct discovery controls returned HTTP 200 throughout.
+
+| Tool result | Prompt tokens | Verbatim answer |
+| --- | ---: | --- |
+| Empty string | 251 | `EMPTY` |
+| `tool_search_output` with bare or wrapped function | 251 | `EMPTY` |
+| Same wrapped function with a deferred declaration upfront | 251 | `EMPTY` |
+| Text part saying a match was found | 256 | `search_tools` |
+| Same text part plus structured search output | 256 | `search_tools` |
+| JSON schema array as string or text part | 319 | `shelf_nimbus_742` |
+
+The live search loop repeated the H7 message about no results. Sending the
+schema as text made the name readable, but the invocation probe called
+`search_tools` again. Structured discovery therefore fails even without the
+gateway. These probes cannot distinguish request parsing from template
+rendering inside Basalt.

@@ -9,7 +9,7 @@ context or invalidating the cached prefix.
 ## Manual invocation with Qwen3.8-Flash-Next
 
 Run `uv run examples/tool_calling.py` from the package directory with
-`.env` configured. The [example](../examples/tool_calling.py) calls a local
+a [local connection](CONNECTIONS.md) configured. The [example](../examples/tool_calling.py) calls a local
 inventory function. In manual mode the caller executes every handler.
 
 Import `ToolDefinition`, `ToolCall`, and `ToolResult` from

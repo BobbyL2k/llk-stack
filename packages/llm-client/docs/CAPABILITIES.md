@@ -50,3 +50,23 @@ tool call. Preserve its original position or signal incompatibility.
 
 For schema fields and return types see [definition fields](TOOL_DEFINITIONS.md#definition-fields).
 For decisions about automatic execution see [tool binding](TOOLS.md).
+
+### Local Basalt deployments
+
+The [Qwen3.8-Flash-Next test](RESEARCH.md#local-qwen-manual-tool-call)
+confirmed a manual tool call and follow-up answer through Bifrost v1.6.6
+on Basalt v0.8.0.
+
+#### Hy4.1-Flash on Basalt v0.12.0
+
+| Capability | [Via Bifrost v1.6.6](RESEARCH.md#hy41-flash-local-feature-tests) | [Direct Basalt](RESEARCH.md#direct-basalt-tests) |
+| --- | --- | --- |
+| Reasoning controls and later system instructions | Yes | Yes |
+| Returned reasoning field | `reasoning` | `reasoning_content` |
+| Prior tool-call reasoning visible with `high` | Yes | Yes |
+| Parallel calls and reverse-order results | Yes | Yes |
+| Hide a deferred definition upfront | No | Yes |
+| Introduce a schema via `tool_search_output` | No | No |
+
+Declare callable tools upfront on both routes. Direct Basalt can hide
+a schema, but the tested search result could not expose it later.

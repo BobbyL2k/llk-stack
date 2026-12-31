@@ -2,14 +2,15 @@
 
 import asyncio
 
-from _inventory import STOCK, inventory_client, lookup_stock
+from _connection import example_client
+from _inventory import STOCK, lookup_stock
 
 from llk_stack.llm_client.core import Instruction, Text
 from llk_stack.llm_client.tools import ToolResult
 
 
 async def main() -> None:
-    async with inventory_client() as client:
+    async with example_client() as client:
         session = client.session()
         session.append(
             Instruction("system", "Use the stock tool for inventory. Answer briefly."),

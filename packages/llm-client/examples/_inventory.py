@@ -1,13 +1,7 @@
-"""Shared local Qwen setup and synthetic inventory for the tool examples."""
+"""Synthetic inventory for the tool examples."""
 
 import json
-import os
-from pathlib import Path
 
-from dotenv import load_dotenv
-
-from llk_stack.llm_client.backends.chat_completion import ChatCompletion
-from llk_stack.llm_client.profiles.qwen import Qwen38FlashNext
 from llk_stack.llm_client.tools import ToolDefinition
 
 STOCK = ToolDefinition(
@@ -30,13 +24,3 @@ def lookup_stock(args: dict) -> str:
     count = stock(args["sku"])
     print(f"stock({args['sku']!r}) returned {count}")
     return json.dumps({"count": count})
-
-
-def inventory_client():
-    load_dotenv(Path(__file__).resolve().parents[1] / ".env")
-    return ChatCompletion(
-        base_url=os.environ["BASE_URL"],
-        model=os.environ["MODEL_ID"],
-        api_key=os.environ["API_KEY"],
-        profile=Qwen38FlashNext(),
-    )
