@@ -390,6 +390,8 @@ discovered name with `no_think`. All requests returned HTTP 200.
 | Array containing a `tool_search_output` part with a wrapped function in `tools` | 251 | `EMPTY` |
 | Same function array serialized as text | 319 | `shelf_nimbus_742` |
 
+**H7 · Live search loop and deferred declaration · Tested 2026-12-31**
+
 In a separate live search loop the model repeatedly called `search_tools`
 after the structured result. Its second response included the following.
 
@@ -419,7 +421,7 @@ returned `reasoning_content` and 58 completion tokens. The gateway exposed
 tokens and omitted reasoning. The later system instruction produced
 `BLUE: ORCHID`. Parallel stock and price calls had distinct IDs, null
 content and no index field. Returning results in reverse order reproduced
-the H5 answer including `$10.00`.
+the H4 answer including `$10.00`.
 
 **H9 · Reasoning replay on direct Basalt · Tested 2026-12-31**
 
@@ -470,3 +472,264 @@ schema as text made the name readable, but the invocation probe called
 `search_tools` again. Structured discovery therefore fails even without the
 gateway. These probes cannot distinguish request parsing from template
 rendering inside Basalt.
+
+### Behavioral probe validation
+
+**E1 · [Evaluation CLI](../examples/probe.py) and [synthetic responder](../tests/test_evals.py) · Tested 2026-12-31**
+
+This experiment checks the original 35-probe [suite](evals/README.md). A loopback
+HTTP server used the test responder on two routes. Both received paired
+Chat Completions requests through the real client, with seed 80121,
+temperature zero and two trials per probe. The responder read the request
+fields without access to the seed or the evaluator's expected values.
+
+One route forwarded all fields. The second removed `response_format`,
+`stop`, `tool_choice`, `reasoning_content` and `function.defer_loading`,
+and replaced structured search content with an empty string. Both routes
+returned HTTP 200. The CLI correctly distinguished the 11 affected probes
+from the other 24. The clean route used 130 requests. The filtered route
+used 126 because both preservation switches failed on their enabled step
+in each repeat.
+
+Verbatim excerpts from the comparison follow.
+
+```text
+response_schema                  clean=supported  filtered=not_observed
+replay_tool_reasoning_content    clean=supported  filtered=not_observed
+deferred_tool                    clean=supported  filtered=not_observed
+search_visibility                clean=supported  filtered=not_observed
+```
+
+These values describe the synthetic routes only. The deployment observations
+for Hy4.1-Flash are recorded separately in [H4–H7](#hy41-flash-local-feature-tests)
+and [H8–H10](#direct-basalt-tests).
+
+### Hy4.1-Flash behavioral probes
+
+**H11 · [Output limits](evals/output_limit.md) · Tested 2026-12-31**
+
+The first client-based pass used seed 81230 and temperature zero. The
+gateway missed the one-token check. To separate a minimum budget from
+ignored limits, both routes received the same color-copying task under
+`reasoning_effort=no_think`. The full answer used 31 completion tokens.
+The table records returned `usage.completion_tokens` values.
+
+| Requested `max_tokens` | 1 | 3 | 8 | 15 | 16 | 17 | 24 | 32 | 128 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Via Bifrost | 16 | 16 | 16 | 16 | 16 | 17 | 24 | 31 | 31 |
+| Direct Basalt | 1 | 3 | 8 | 15 | 16 | 17 | 24 | 31 | 31 |
+
+Both routes reported `length` until 32 and `stop` at 32 and 128. With a
+budget of one, the direct answer was `IND`. The gateway returned the
+following exact prefix even at a budget of 15.
+
+```text
+INDIGO MINT AMBER COBALT MAGENTA PINK BROWN
+```
+
+With default reasoning, requests of 1 and 3 again consumed 16 tokens via
+Bifrost and the requested count directly. This is consistent with a floor
+of 16 on this gateway path. The [24-token probe](evals/output_budget.md)
+tests ordinary truncation independently.
+
+**H12 · [Cache controls](evals/prefix_cache.md) · Tested 2026-12-31**
+
+An initial comparison used the same two prompts on both routes. The
+second route began with 1,454 of 1,455 tokens already cached and then
+reported 1,459 of 1,460. The apparent increase tracked the change in
+length. The revised controls use distinct labels per connection, require
+a cold start, and compare the increase to half the original prompt size.
+
+With fresh labels, `no_think`, and a common 1,400-word filler, both
+routes gave these exact cached-token counts for the same final request
+with different trailing letters. All answers returned the reference label.
+
+| Request suffix | A | B | B again | A again | C |
+| --- | --- | --- | --- | --- | --- |
+| Cached tokens out of 1,460 | 0 | 0 | 1,459 | 1,459 | 0 |
+
+A differently phrased question between the second B and repeated A
+also gave zero cached tokens. In a separate [continuation](evals/continuation_cache.md),
+both routes answered `READY` and then recovered the label after a new user
+message. Under default reasoning, the first request reported 0 of 1,450
+tokens cached and the follow-up reported 1,449 of 1,474 on each route.
+These are reported counters, with no inference about the cache implementation.
+
+**H13 · [Declaration order](evals/tool_order.md) · Tested 2026-12-31**
+
+In a controlled follow-up both routes saw these two declaration sequences
+with identical user messages, first under default reasoning and then with
+`no_think`. The model's comma-separated answers were identical in both
+orders. Verbatim inventory output follows.
+
+```text
+z_38f7bfa13a,a_8f44410888
+```
+
+The reversed request put `a_8f44410888` first. It reported 247 of 248
+cached tokens under default reasoning and 250 of 251 with `no_think`.
+A second experiment with three names also produced a fixed inventory
+under permutation. Replacing one name changed the inventory. This supports
+name visibility but does not establish that caller order is observable.
+
+**H14 · [Reasoning replay controls](evals/replay_declared_reasoning_content.md) · Tested 2026-12-31**
+
+Direct Basalt answered `UNKNOWN` to the original visible-code control. The
+first user turn asked the assistant to remember a code without providing
+one. Asking it to assign the code instead yielded `7304DEA116` when that
+value was visible in the prior answer. The absent and reasoning-only
+variants each returned `UNKNOWN` with no tools declared.
+
+With one unused stock function declared, a second experiment varied the
+prior assistant fields. The table quotes exact answers from a matched
+request on each route. The neutral reasoning field contained no code.
+
+| Code location | Prior `reasoning_content` | Via Bifrost | Direct Basalt |
+| --- | --- | --- | --- |
+| Visible assistant text | Absent | `UNKNOWN` | One `tool_calls` response |
+| Visible assistant text | Neutral | `5450BD6D81` | `5450BD6D81` |
+| Reasoning only | Contains code | `CBCFA0E737` | `CBCFA0E737` |
+| Absent | Neutral | `UNKNOWN` | `UNKNOWN` |
+
+The tool-enabled probes now keep the same field layout across controls
+and targets. Each target uses a new synthetic code. This distinguishes
+ordinary recall problems from loss of a reasoning field. H5 and H9
+used different prompts and effort settings.
+
+**H15 · [Schema use](evals/tool_schema.md) and [no_think](evals/tool_schema_no_think.md) · Tested 2026-12-31**
+
+Both routes made an exact parcel lookup call with seed 81230. With seed
+504619 and two trials, the default calls instead placed the opaque name,
+required key and sole allowed value in visible text. The request supplied
+those strings only in the function declaration. Sending the same requests
+with `reasoning_effort=no_think` yielded exact structured calls on both
+routes. The table quotes the returned finish reasons and token counts
+from that controlled comparison at temperature zero.
+
+| Route and effort | Finish reason in both trials | Completion tokens | Exact calls |
+| --- | --- | --- | --- |
+| Bifrost, default | `stop` | 1567, 916 | 0/2 |
+| Direct, default | `stop` | 1571, 997 | 0/2 |
+| Bifrost, `no_think` | `tool_calls` | 31, 29 | 2/2 |
+| Direct, `no_think` | `tool_calls` | 31, 29 | 2/2 |
+
+The [schema visibility probe](evals/tool_schema_visibility.md) asks for the
+parameter and value in a separate session. Seeing those values establishes
+access to the definition. Only an actual structured call can be dispatched.
+This comparison cannot isolate generation behavior from response parsing.
+
+**H16 · [Tool changes across a fork](evals/stable_tool_cache.md) · Tested 2026-12-31**
+
+The parent session declared a stock function, supplied a label and 1,400
+filler words, then generated `READY`. Three forks asked for the label and
+all available function names. The controls checked each opaque name in
+the visible response. These are the reported `cached_tokens/prompt_tokens`
+values from the first experiment.
+
+| Fork | Bifrost | Direct Basalt |
+| --- | --- | --- |
+| Parent | 0/1607 | 0/1605 |
+| Unchanged tools | 2184/2216 | 1636/1673 |
+| Added visible definition | 0/2256 | 0/1713 |
+| Added deferred definition | 0/2256 | 1672/1673 |
+
+Both routes returned the added visible name. Bifrost also returned the
+deferred name. Direct Basalt omitted it. The last direct request could
+have reused the unchanged sibling's prompt. The final probes therefore
+use separate cold parents for [unchanged](evals/stable_tool_cache.md),
+[expanded](evals/expanded_tool_cache.md) and
+[deferred](evals/deferred_tool_cache.md) branches. With seed 504619 the
+two trials reported these exact follow-up counts.
+
+| Fork | Bifrost | Direct Basalt |
+| --- | --- | --- |
+| Unchanged | 1938/1970, 1642/1679 | 1814/1849, 2195/2229 |
+| Expanded | 0/1829, 0/1725 | 0/1773, 0/1796 |
+| Deferred | 0/1720, 0/1848 | 1638/1675, 1641/1678 |
+
+All 12 parents reported zero cached tokens. The direct deferred branch
+passed both visibility and reuse checks. That combination alone cannot
+distinguish a hidden declaration from a discarded one. H10 addresses
+whether a subsequent search result can supply a callable definition.
+
+**H17 · [Live client comparison](evals/results/2026-12-31-hy41-flash.md) · Tested 2026-12-31**
+
+The main batch used 40 probes, seed 504619, temperature zero and a
+2,048-token limit. Of 146 gateway responses, 17 used over 1,024 completion
+tokens. Of 145 direct responses, 13 did. The maxima were 1,579 and 1,548.
+The suite now defaults to 2,048 to accommodate these reasoning turns.
+Follow-up batches added the isolated fork tests, separated schema
+visibility from invocation, and matched the replay controls.
+
+Selected verbatim CLI lines from the main comparison follow.
+
+```text
+output_limit                     default=not_observed  direct=supported
+reasoning_template               default=not_observed  direct=supported
+tool_choice_none                 default=supported  direct=inconclusive
+deferred_tool                    default=not_observed  direct=supported
+```
+
+Both routes exposed reasoning under `reasoning_effort=high` and omitted it
+under `no_think`. With `chat_template_kwargs.enable_thinking=false`, the
+gateway still returned `reasoning` and used 57 and 61 completion tokens.
+Direct Basalt returned no reasoning field and used two tokens each time.
+The [tool choice](evals/tool_choice_none.md) discrepancy was narrower.
+All four disabled responses finished with `stop` and zero calls. One direct
+answer missed the exact fallback string.
+
+Both routes returned two distinct parallel calls with the expected names
+and empty argument objects. Both associated reversed results correctly.
+Neither exposed a new name
+through `tool_search_output`. In the first trial, direct and gateway
+prompt counts for empty, text and structured results were `224`, `315`
+and `224` respectively. The follow-up [invocation](evals/search_call.md)
+produced one call in every case, but none matched the discovered function
+and required argument. The upfront controls all passed.
+
+**H18 · [Repeated schema calls](evals/tool_schema.md) · Tested 2026-12-31**
+
+Two CLI batches used the same user prompt, schema, seed and limits. Here
+are the structured call counts per response. Each trial required one
+call with the exact generated name, parameter and value.
+
+| Route | Default, first batch | Default, second batch | `no_think`, second batch |
+| --- | --- | --- | --- |
+| Bifrost | 0, 0 | 1, 6 | 1, 1 |
+| Direct Basalt | 0, 4 | 1, 1 | 1, 1 |
+
+Every single call matched its schema. Every multi-call answer failed.
+The matrix retains all four default attempts per route. In the separate
+read-only test, both routes copied the key and value exactly in both
+trials. The focused comparison in H15 also saw all three strings in
+plain text without a structured call. It is separate from these CLI
+counts. Temperature zero did not make these requests reproducible.
+
+**H19 · [Reasoning field comparison](evals/results/2026-12-31-hy41-flash.md#probe-results) · Tested 2026-12-31**
+
+The final replay pairs supplied the same synthetic codes in `reasoning`
+and `reasoning_content` in separate requests. The two preservation switches
+used the text pair's history. Neither route recovered a code after a
+completed text turn with no tools. Both returned `stop` and 67 prompt
+tokens for every text-only target, including both enabled settings.
+The enabled step failed before the disabled step ran for either switch.
+
+With a tool declared or called, the code was sometimes recovered. Bifrost
+returned the exact code and quantity in both `reasoning_content` tool
+trials. The corresponding `reasoning` trials returned `stop` but missed
+the exact answer. Direct Basalt passed one tool trial per spelling. Each
+of its other two attempts failed the ordinary visible-code control. The
+target could not be assessed in those attempts.
+
+Verbatim lines from separate comparison batches follow.
+
+```text
+replay_tool_reasoning_content    default=supported  direct=inconclusive
+replay_tool_reasoning            default=not_observed  direct=inconclusive
+```
+
+Before the controls were matched, `replay_tool_reasoning` passed twice on
+both routes. H5 and H9 also saw recall under explicit `high`. These small
+samples demonstrate that replay can work. They do not establish that one
+input spelling is always retained or discarded. The field name observed
+on model output is a separate property.

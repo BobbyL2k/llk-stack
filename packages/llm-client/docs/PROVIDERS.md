@@ -28,6 +28,24 @@ The [local example](../examples/local.py) also demonstrates saving and
 restoring a conversation. Without an explicit profile, the generic
 chat profile handles text and instructions and omits reasoning on decode.
 
+### Configurable probe profile
+
+The [evaluation suite](evals/README.md) uses [ProbeProfile](../src/llk_stack/llm_client/profiles/probe.py)
+with the same ChatCompletion backend and tool encoding as the Qwen profile.
+It forwards system and developer messages in place and deliberately permits
+synthetic histories. Use it only for controlled tests. Production sessions
+should select a profile with appropriate validation.
+
+- `reasoning_field` chooses the field used to replay a Thinking block.
+  Returned thinking records the decoded field name separately from its text.
+- `inline_tools` puts named definitions into system turns at their ledger position.
+  `deferred_tools` sets `function.defer_loading` on selected upfront tools.
+- A `SearchOutput` block encodes a JSON list of declarations as a structured
+  `tool_search_output` part in a tool reply.
+- `request_options` supplies fields such as `reasoning_effort`, `tool_choice`
+  or `response_format`. Model, messages, tools, token budget and streaming
+  are reserved for the backend.
+
 ### Qwen3.8-Flash-Next
 
 The [Qwen profile](../src/llk_stack/llm_client/profiles/qwen.py) targets

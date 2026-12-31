@@ -1,15 +1,15 @@
-import json
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Literal
 
-from ..core import Block, Instruction, Text, Thinking
-from ..tools import TOOL_BLOCKS, ToolBlocks, ToolCall, ToolDefinition, ToolResult
-from .base import ChatProfile, ChatState
+from ..core import Block, Instruction, Thinking
+from ..tools import ToolBlocks, ToolCall, ToolDefinition, ToolResult
+from ._tool_chat import ToolChatProfile
+from .base import ChatState
 
 
 @dataclass(frozen=True)
-class Qwen38FlashNext(ChatProfile[ToolBlocks]):
+class Qwen38FlashNext(ToolChatProfile):
     """Qwen3.8-Flash-Next on servers accepting chat_template_kwargs.
 
     Unsupported instructions are rejected by default. "client" lowers them
@@ -34,22 +34,6 @@ class Qwen38FlashNext(ChatProfile[ToolBlocks]):
         if not self.enable_thinking and self.reasoning_effort is not None:
             raise ValueError("Reasoning effort requires thinking to be enabled")
 
-    @property
-    def block_types(self) -> tuple[type[Block | ToolBlocks], ...]:
-        return (Instruction, Text, Thinking, *TOOL_BLOCKS)
-
-    def upfront_tool(self, block: Block | ToolBlocks) -> dict | None:
-        if isinstance(block, ToolDefinition):
-            return {
-                "type": "function",
-                "function": {
-                    "name": block.name,
-                    "description": block.description,
-                    "parameters": block.input_schema,
-                },
-            }
-        return None
-
     def options(self) -> dict[str, object]:
         options: dict[str, object] = {
             "chat_template_kwargs": {
@@ -60,30 +44,6 @@ class Qwen38FlashNext(ChatProfile[ToolBlocks]):
         if self.reasoning_effort is not None:
             options["reasoning_effort"] = self.reasoning_effort
         return options
-
-    def decode(self, message: dict) -> tuple[Block | ToolBlocks, ...]:
-        blocks: list[Block | ToolBlocks] = []
-        thinking = message.get("reasoning_content") or message.get("reasoning")
-        if thinking:
-            blocks.append(Thinking(thinking))
-        if message["content"]:
-            blocks.append(Text("model", message["content"]))
-        for call in message.get("tool_calls") or ():
-            if call["type"] != "function":
-                raise ValueError("Expected a function call")
-            function = call["function"]
-            args = function["arguments"]
-            if isinstance(args, str):
-                args = json.loads(args)
-            blocks.append(ToolCall(call["id"], function["name"], args))
-        return tuple(blocks)
-
-    def joins(self, previous: Block | ToolBlocks, block: Block | ToolBlocks) -> bool:
-        if isinstance(previous, Thinking):
-            return isinstance(block, ToolCall) or _model_text(block)
-        return isinstance(block, ToolCall) and (
-            isinstance(previous, ToolCall) or _model_text(previous)
-        )
 
     def validate_append(
         self, state: ChatState[ToolBlocks], blocks: Sequence[Block | ToolBlocks]
@@ -156,42 +116,15 @@ class Qwen38FlashNext(ChatProfile[ToolBlocks]):
             )
 
     def encode_group(self, group: Sequence[Block | ToolBlocks], *, first: bool) -> dict:
+        message = super().encode_group(group, first=first)
         head = group[0]
-        if isinstance(head, ToolResult):
-            return {
-                "role": "tool",
-                "tool_call_id": head.call_id,
-                "content": head.content,
-            }
-        if isinstance(head, Instruction):
-            message = self.encode(head)
-            if self.instruction_policy == "client" and _unsupported(head, first):
-                message["role"] = "user"
-            return message
-        if isinstance(head, Text) and head.source == "user":
-            return self.encode(head)
-        message: dict = {"role": "assistant", "content": ""}
-        for block in group:
-            if isinstance(block, Thinking):
-                message["reasoning_content"] = block.text
-            elif isinstance(block, Text):
-                message["content"] = block.text
-            elif isinstance(block, ToolCall):
-                message.setdefault("tool_calls", []).append(
-                    {
-                        "id": block.id,
-                        "type": "function",
-                        "function": {
-                            "name": block.name,
-                            "arguments": block.arguments_json,
-                        },
-                    }
-                )
+        if (
+            isinstance(head, Instruction)
+            and self.instruction_policy == "client"
+            and _unsupported(head, first)
+        ):
+            message["role"] = "user"
         return message
-
-
-def _model_text(block: Block | ToolBlocks) -> bool:
-    return isinstance(block, Text) and block.source == "model"
 
 
 def _unsupported(block: Instruction, first: bool) -> bool:

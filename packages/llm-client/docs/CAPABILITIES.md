@@ -6,7 +6,8 @@ Use the row for the **model and interface together**. A reference encoder
 shows what can be rendered. A hosted endpoint may accept a narrower set of
 fields. This matrix describes upstream behavior as reviewed on 2026-12-31.
 The Qwen3.8 profile supports text and [manual and automatic tool calls](TOOLS.md) via Chat
-Completions. Automatic dispatch and the other profiles remain proposals.
+Completions. Use the [behavioral probes](evals/README.md) to check a particular
+route against the requested feature set.
 
 ## Tool availability
 
@@ -59,14 +60,48 @@ on Basalt v0.8.0.
 
 #### Hy4.1-Flash on Basalt v0.12.0
 
-| Capability | [Via Bifrost v1.6.6](RESEARCH.md#hy41-flash-local-feature-tests) | [Direct Basalt](RESEARCH.md#direct-basalt-tests) |
-| --- | --- | --- |
-| Reasoning controls and later system instructions | Yes | Yes |
-| Returned reasoning field | `reasoning` | `reasoning_content` |
-| Prior tool-call reasoning visible with `high` | Yes | Yes |
-| Parallel calls and reverse-order results | Yes | Yes |
-| Hide a deferred definition upfront | No | Yes |
-| Introduce a schema via `tool_search_output` | No | No |
+The [client comparison](evals/results/2026-12-31-hy41-flash.md) covers 45 probes
+at temperature zero. The [appendix](RESEARCH.md#hy41-flash-behavioral-probes)
+includes additional controlled checks. Visibility of a label establishes
+that the model could read it. These probes do not establish role precedence.
 
-Declare callable tools upfront on both routes. Direct Basalt can hide
-a schema, but the tested search result could not expose it later.
+| Behavior | [Via Bifrost v1.6.6](RESEARCH.md#hy41-flash-local-feature-tests) | [Direct Basalt](RESEARCH.md#direct-basalt-tests) |
+| --- | --- | --- |
+| Read initial and late system and developer labels | 2/2 each | 2/2 each |
+| Return a key and value supplied only in the JSON response schema | 2/2 | 2/2 |
+| Honor `max_tokens` of 1 and 24 | 16 and 24 returned | 1 and 24 returned |
+| Decoded reasoning field | `reasoning` | `reasoning_content` |
+| Switch reasoning with `reasoning_effort` | 2/2 | 2/2 |
+| Switch reasoning with `chat_template_kwargs.enable_thinking` | 0/2 | 2/2 |
+| Prior tool-call reasoning visible with explicit `high` in H5 and H9 | Yes | Yes |
+| Recall either reasoning field on text-only history, no tools | 0/2 each | 0/2 each |
+| Recall `reasoning_content` with an unused tool or during a tool call, default settings | 2/2 each | 1/2 each, inconclusive |
+| Recall `reasoning` during a tool call, default settings | 0/2 | 1/2, inconclusive |
+| Parallel calls and reverse-order results | 2/2 each | 2/2 each |
+| Recover both tool names | 2/2 | 2/2 |
+| Report both submitted tool orders | 0/2 | 0/2 |
+| Read a schema-only argument name and enum | 2/2 | 2/2 |
+| Make exactly one matching call with default reasoning | 1/4 | 2/4 |
+| Make exactly one matching call with `no_think` | 2/2 | 2/2 |
+| Disable calls and return the exact fallback | 2/2 | 1/2 |
+| Hide a deferred definition upfront | 0/2 | 2/2 |
+| Read or call a function supplied via `tool_search_output` | 0/2 each | 0/2 each |
+| Call a tool defined inside a later system message | 0/2 | 0/2 |
+| Cache reuse on retry, continuation and forks with stable tools | 2/2 each | 2/2 each |
+| Cache reuse after changing a final letter or adding an eager tool | 0/2 each | 0/2 each |
+| Hide a newly deferred tool and retain cache reuse | 0/2 | 2/2 |
+
+Keep the request-wide tool set stable across forks where possible. Appending
+a definition preserves ledger order, but the Chat Completions encoder still
+changes the upfront list. Direct Basalt can hide a schema while retaining
+cache reuse. Its tested search result could not expose it later.
+
+The default schema call varied across identical requests. Check the number
+of calls and validate each argument object before dispatch. Both routes
+suppressed calls on every `tool_choice=none` trial. One direct response
+missed the exact fallback text.
+
+Tool-turn reasoning recall varied with the prompt and controls. Keep
+reasoning when replaying a call, and carry required application state
+explicitly. See [the matched replay tests](RESEARCH.md#hy41-flash-behavioral-probes)
+for earlier results and the causes of inconclusive verdicts.

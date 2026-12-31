@@ -48,6 +48,18 @@
       "env": {
         "LLM_ENV": "${input:llmEnv}"
       }
+    },
+    {
+      "name": "Debug llm-client capability probes",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/examples/probe.py",
+      "cwd": "${workspaceFolder}",
+      "python": "${workspaceFolder}/.venv/bin/python",
+      "console": "integratedTerminal",
+      "env": {
+        "LLM_ENV": "${input:llmEnv}"
+      }
     }
   ],
   "inputs": [

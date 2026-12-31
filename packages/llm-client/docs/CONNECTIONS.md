@@ -19,6 +19,12 @@ from another file or from shell credentials. A missing file or blank field
 stops the example before it sends a request. Git ignores local connection
 files and tracks the placeholder template.
 
-The selector changes the connection only. These examples use the
-`Qwen38FlashNext` profile. The [Hy4.1-Flash tests](RESEARCH.md#direct-basalt-tests)
-used direct HTTP probes. An environment name does not select a model profile.
+The selector changes the connection only. The conversation and tool examples use the
+`Qwen38FlashNext` profile. An environment name does not select a model profile.
+
+The [capability probes](evals/README.md) use a configurable `ProbeProfile`.
+Run `uv run examples/probe.py --env default direct` for a paired comparison.
+The debugger uses the same single-connection prompt as the other examples.
+The [Hy4.1-Flash comparison](RESEARCH.md#hy41-flash-behavioral-probes)
+used `--temperature 0 --repeat 2 --max-tokens 2048` to allow room for
+reasoning before the visible answer.
