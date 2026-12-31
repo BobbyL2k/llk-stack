@@ -23,9 +23,8 @@ copying them.
 
 ### Option 2. Parent workspace with sibling worktrees
 
-Open the parent directory as your workspace. Keep the primary clone in
-`main/` and put each additional worktree beside it. The directory name
-`main` is independent of the checked-out branch.
+Keep the primary clone in `main/` and put each additional worktree beside it.
+The directory name `main` is independent of the checked-out branch.
 
 ```sh
 mkdir llk-stack
@@ -33,16 +32,31 @@ cd llk-stack
 git clone "<repo-url>" main
 make -C main check
 make -C main skills-export
+make -C main vscode
+code llk-stack.code-workspace
 ```
 
 The export creates `.agents/skills/` in the parent for agents working across
 checkouts. It requires rsync with `--mkpath` support. You can also create a
 parent `AGENTS.md` for shared workspace guidance. Both live outside Git.
 
+For VS Code, `make -C main vscode` runs the generator through uv and creates two files:
+
+- Open `llk-stack.code-workspace` to see each sibling checkout as a separate
+  workspace folder, with `main/` first and the parent folder last.
+- The parent's `.vscode/settings.json` hides duplicate checkout entries in
+  Explorer under the parent folder only. Opening the parent directory directly
+  also hides those checkouts.
+
+Rerun the target after adding or removing worktrees. It replaces the workspace
+folder list and refreshes the checkout exclusions in `files.exclude` while
+preserving unrelated settings. Both files must use plain JSON.
+
 From `llk-stack/`, create a sibling worktree on a new branch and check it.
 
 ```sh
 git -C main worktree add -b feature/example ../example
+make -C main vscode
 make -C example check
 ```
 
