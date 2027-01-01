@@ -42,7 +42,7 @@ measured results from those expectations.
 | Mistral 5 Nano | Another late-system implementation. Test adjacent message grouping, forced calls and `none` mapping to low. | Alternative to Muse, 55.15 GiB |
 | Gemma 4 | Distinct call syntax and binary thinking control. Test strings against typed JSON arguments. | Smaller parser comparison, 12B text pack 13.4 GiB |
 | DeepSeek-V4.1-Flash | DSML calls, numerical effort and a reference encoder capable of later system tools. Basalt still supplies request-wide tools to its leading system turn. | Later, 260 GB IQ1_M |
-| Qwen3.8-Flash-Next | Evaluate calls near the end of reasoning on v0.12.0. The earlier local run used v0.8.0. | Available |
+| Qwen3.8-Flash-Next | Evaluate calls near the end of reasoning on v0.12.0. [Rerun stale Chat checks](backlog/qwen-basalt-012.md). | Available |
 | Qwen3.8-27B | Dense counterpart with similar exposed controls to Flash-Next | Secondary comparison |
 | Qwen3.6-35B-A3B | Legacy compatibility with an opt-in build | Skip for new coverage |
 | Hy4.1-flash | Existing baseline for placement tests across transports | Keep |

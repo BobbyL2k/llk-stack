@@ -79,9 +79,8 @@ the controls and thresholds.
 See [Basalt download priorities](BASALT.md) for the next model experiments
 and a comparison of all thirteen supported model families.
 
-The [Qwen3.8-Flash-Next test](RESEARCH.md#local-qwen-manual-tool-call)
-confirmed a manual tool call and follow-up answer through Bifrost v1.6.6
-on Basalt v0.8.0.
+The Qwen3.8-Flash-Next manual Chat Completions call
+[awaits a Basalt v0.12.0 rerun](backlog/qwen-basalt-012.md).
 
 #### Client-side tool loading
 
@@ -225,8 +224,7 @@ each operation and validate the nested arguments before execution.
 
 The [Messages survey](evals/results/2026-12-31-qwen38-flash-next-messages.md)
 and [Responses follow-up](evals/results/2026-12-31-qwen38-flash-next-responses.md)
-use the current multi-model deployment. They are separate from the
-earlier v0.8.0 tool call. See [the independent repeat](RESEARCH.md#qwen38-flash-next-on-basalt-v0120)
+use Basalt v0.12.0. See [the independent repeat](RESEARCH.md#qwen38-flash-next-on-basalt-v0120)
 for the additional replay, dispatch and placement trials.
 
 | Check | Via Bifrost v1.6.6 | Direct Basalt |

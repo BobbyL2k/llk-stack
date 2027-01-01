@@ -491,10 +491,14 @@ adjacent parts. Separate excerpts follow.
 
 ## Local observations
 
-The deployment operator supplied the versions for the local tests below.
-The gateway was **Bifrost v1.6.6**. Qwen3.8-Flash-Next (QFN) ran on
-**Basalt v0.8.0** during the earlier tests. Hy4.1-Flash ran on
-**Basalt v0.12.0** for both the gateway and direct tests.
+Use **Basalt v0.12.0** for local evaluation. The deployment operator
+reported Bifrost v1.6.6 and Basalt v0.12.0 for the Hy4.1-Flash comparison.
+See [Qwen on v0.12.0](#qwen38-flash-next-on-basalt-v0120) for Messages
+and Responses.
+
+**Stale · Basalt v0.8.0** · The Qwen3.8-Flash-Next instruction and reasoning
+observations below and the [manual call](#local-qwen-manual-tool-call)
+await a [Chat Completions rerun](backlog/qwen-basalt-012.md).
 
 Recorded 2026-12-31 from earlier tests of the configured Qwen3.8 gateway.
 These are session observations, separate from the published contracts.
@@ -531,7 +535,7 @@ mock transport and no model-specific SDK.
 
 ### Local Qwen manual tool call
 
-**T2 · [Inventory example](../examples/tool_calling.py) · Tested 2026-12-31**
+**Stale · T2 · [Inventory example](../examples/tool_calling.py) · Tested 2026-12-31**
 
 Basalt v0.8.0 served Qwen3.8-Flash-Next through Bifrost v1.6.6. The model
 returned a function call with a string of JSON arguments and no visible content field. The following excerpt
