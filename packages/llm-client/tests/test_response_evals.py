@@ -539,7 +539,7 @@ def test_cli_uses_the_selected_transport_and_sanitizes_reports(
         str(path),
         "--transport",
         "responses",
-        "--env",
+        "--connection",
         "proxy",
         "direct",
         "--seed",
@@ -601,7 +601,7 @@ def test_transport_catalog_rejects_wrong_probe_names_before_reading_env(
     monkeypatch.setattr(
         importlib.import_module("_connection"),
         "connection",
-        lambda _: pytest.fail("unexpected env read"),
+        lambda _: pytest.fail("unexpected connection read"),
     )
     path = examples / "probe.py"
     for transport, wrong in (

@@ -1,27 +1,22 @@
 # Example connections
 
-From the package directory, copy [.env.example](../.env.example) to
-`.env` or `.env.<name>`. Fill in the endpoint, model ID and API key in
-each file. Pick a name for each route and model combination you use.
+Copy [connections/example.json](../connections/example.json) to
+`connections/default.json` or `connections/<name>.json`. Set `BASE_URL`,
+`MODEL_ID` and `API_KEY` for each connection. Git ignores local connections.
 
 | Example command | Connection file |
 | --- | --- |
-| `uv run examples/local.py` | `.env` |
-| `LLM_ENV=direct uv run examples/local.py` | `.env.direct` |
-| `LLM_ENV=direct uv run examples/local_responses.py` | `.env.direct` |
-| `LLM_ENV=direct uv run examples/local_messages.py` | `.env.direct` |
-| `uv run examples/local_messages.py --bifrost` | `.env` |
-| `LLM_ENV=qfn-bifrost uv run examples/tool_calling_auto.py` | `.env.qfn-bifrost` |
+| `uv run examples/local.py` | `connections/default.json` |
+| `LLM_CONNECTION=direct uv run examples/local.py` | `connections/direct.json` |
+| `LLM_CONNECTION=direct uv run examples/local_responses.py` | `connections/direct.json` |
+| `LLM_CONNECTION=direct uv run examples/local_messages.py` | `connections/direct.json` |
+| `uv run examples/local_messages.py --bifrost` | `connections/default.json` |
+| `LLM_CONNECTION=qfn-bifrost uv run examples/tool_calling_auto.py` | `connections/qfn-bifrost.json` |
 
 In VS Code, start any example and enter the connection name when prompted.
-Use `default` for `.env`. The Messages discovery example suggests `direct`
+Use `default` for `connections/default.json`. The Messages discovery example suggests `direct`
 for the verified native route. Names may contain letters, digits, underscores
 and hyphens. The name `example` is reserved for the template.
-
-Each example reads one complete file. Values are literal and do not inherit
-from another file or from shell credentials. A missing file or blank field
-stops the example before it sends a request. Git ignores local connection
-files and tracks the placeholder template.
 
 The selector changes the connection only. The Chat Completions examples use
 `Qwen38FlashNext`. [local_responses.py](../examples/local_responses.py)
@@ -32,10 +27,10 @@ Use a route with verified deferred loading. On a gateway that exposes stock
 early the example can stop at the discovery guard.
 
 The [capability probes](evals/README.md) use a separate probe profile per transport.
-Run `uv run examples/probe.py --tune --env default direct` for a paired
+Run `uv run examples/probe.py --tune --connection default direct` for a paired
 comparison with [copyable profile settings](PROFILES.md) for each route.
 For the [Responses suite](evals/responses/README.md), run
-`uv run examples/probe.py --transport responses --env default direct`.
+`uv run examples/probe.py --transport responses --connection default direct`.
 The debugger prompts for the transport and one connection. Select
 `direct` for native Messages. Use the CLI with `--bifrost` below for a
 gateway connection whose configured URL needs the integration prefix.
@@ -52,8 +47,8 @@ base ending in `/anthropic` or `/anthropic/v1` works without that flag.
 The CLI never retries a request against another route.
 
 ```sh
-uv run examples/probe.py --transport messages --env direct default --bifrost default --only reference_cache reference_late_cache reference_continuation_cache
-uv run examples/probe.py --transport messages --env direct --model Qwen3.8-Flash-Next --timeout 600
+uv run examples/probe.py --transport messages --connection direct default --bifrost default --only reference_cache reference_late_cache reference_continuation_cache
+uv run examples/probe.py --transport messages --connection direct --model Qwen3.8-Flash-Next --timeout 600
 ```
 
 `--model` selects one model for all connections in that invocation.

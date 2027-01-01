@@ -10,7 +10,7 @@
       "python": "${workspaceFolder}/.venv/bin/python",
       "console": "integratedTerminal",
       "env": {
-        "LLM_ENV": "${input:llmEnv}"
+        "LLM_CONNECTION": "${input:llmConnection}"
       }
     },
     {
@@ -22,7 +22,7 @@
       "python": "${workspaceFolder}/.venv/bin/python",
       "console": "integratedTerminal",
       "env": {
-        "LLM_ENV": "${input:llmEnv}"
+        "LLM_CONNECTION": "${input:llmConnection}"
       }
     },
     {
@@ -34,7 +34,7 @@
       "python": "${workspaceFolder}/.venv/bin/python",
       "console": "integratedTerminal",
       "env": {
-        "LLM_ENV": "${input:llmMessagesEnv}"
+        "LLM_CONNECTION": "${input:llmMessagesConnection}"
       }
     },
     {
@@ -46,7 +46,7 @@
       "python": "${workspaceFolder}/.venv/bin/python",
       "console": "integratedTerminal",
       "env": {
-        "LLM_ENV": "${input:llmEnv}"
+        "LLM_CONNECTION": "${input:llmConnection}"
       }
     },
     {
@@ -58,7 +58,7 @@
       "python": "${workspaceFolder}/.venv/bin/python",
       "console": "integratedTerminal",
       "env": {
-        "LLM_ENV": "${input:llmEnv}"
+        "LLM_CONNECTION": "${input:llmConnection}"
       }
     },
     {
@@ -70,7 +70,7 @@
       "python": "${workspaceFolder}/.venv/bin/python",
       "console": "integratedTerminal",
       "env": {
-        "LLM_ENV": "${input:llmEnv}"
+        "LLM_CONNECTION": "${input:llmConnection}"
       }
     },
     {
@@ -83,13 +83,13 @@
       "python": "${workspaceFolder}/.venv/bin/python",
       "console": "integratedTerminal",
       "env": {
-        "LLM_ENV": "${input:llmEnv}"
+        "LLM_CONNECTION": "${input:llmConnection}"
       }
     }
   ],
   "inputs": [
     {
-      "id": "llmMessagesEnv",
+      "id": "llmMessagesConnection",
       "type": "promptString",
       "description": "Native Messages connection with deferred loading",
       "default": "direct"
@@ -102,9 +102,9 @@
       "default": "chat_completion"
     },
     {
-      "id": "llmEnv",
+      "id": "llmConnection",
       "type": "promptString",
-      "description": "Connection name (default for .env, direct for .env.direct)",
+      "description": "Connection name (default or direct)",
       "default": "default"
     }
   ]

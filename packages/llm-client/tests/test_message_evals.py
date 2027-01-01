@@ -558,7 +558,7 @@ def test_cli_routes_and_sanitized_reports(tmp_path, monkeypatch, capsys):
         "argv",
         [
             str(path),
-            "--env",
+            "--connection",
             "direct",
             "proxy",
             "--transport",
@@ -623,8 +623,8 @@ def test_cli_rejects_unknown_routes_before_reading_credentials(monkeypatch, caps
     path = examples / "probe.py"
     for args in [
         ["--transport", "messages", "--only", "search_cache"],
-        ["--transport", "messages", "--env", "direct", "--bifrost", "other"],
-        ["--transport", "responses", "--env", "other", "--bifrost", "other"],
+        ["--transport", "messages", "--connection", "direct", "--bifrost", "other"],
+        ["--transport", "responses", "--connection", "other", "--bifrost", "other"],
         ["--transport", "messages", "--model", "  "],
         ["--transport", "messages", "--timeout", "nan"],
         ["--transport", "messages", "--timeout", "0"],

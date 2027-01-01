@@ -354,7 +354,7 @@ def write_matrix(path: Path, report: dict) -> None:
 
 
 async def run(args: argparse.Namespace) -> int:
-    targets = {name: connection(name) for name in args.env}
+    targets = {name: connection(name) for name in args.connection}
     if args.model:
         for settings in targets.values():
             settings["MODEL_ID"] = args.model
@@ -483,10 +483,10 @@ def main():
         help="List probes and evidence strength without credentials or requests.",
     )
     parser.add_argument(
-        "--env",
+        "--connection",
         nargs="+",
-        default=[os.getenv("LLM_ENV", "default")],
-        help="One or more connection names.",
+        default=[os.getenv("LLM_CONNECTION", "default")],
+        help="One or more connection names. Defaults to LLM_CONNECTION or default.",
     )
     parser.add_argument(
         "--model",
@@ -502,7 +502,7 @@ def main():
         "--bifrost",
         nargs="+",
         default=[],
-        metavar="ENV",
+        metavar="CONNECTION",
         help="Messages connections that use Bifrost's /anthropic integration.",
     )
     subset = parser.add_mutually_exclusive_group()
@@ -559,7 +559,7 @@ def main():
         args.only = tuning_probes(args.transport)
     catalog = CATALOGS[args.transport]
     if args.bifrost and (
-        args.transport != "messages" or set(args.bifrost).difference(args.env)
+        args.transport != "messages" or set(args.bifrost).difference(args.connection)
     ):
         parser.error("--bifrost requires selected Messages connection names")
     try:

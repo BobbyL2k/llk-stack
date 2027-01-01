@@ -139,5 +139,5 @@ at a time. The following command generates synthetic data and uses no
 application handlers.
 
 ```sh
-uv run examples/probe.py --transport responses --model Muse-Glimmer-1.5 --env direct default --only late_system response_schema search_cache late_system_user_cache search_hoist_cache search_schema_copies reasoning_effort assistant_call parallel_calls reversed_results --temperature 0 --max-tokens 2048 --timeout 600 --repeat 2 --markdown report.md --json report.json
+uv run examples/probe.py --transport responses --model Muse-Glimmer-1.5 --connection direct default --only late_system response_schema search_cache late_system_user_cache search_hoist_cache search_schema_copies reasoning_effort assistant_call parallel_calls reversed_results --temperature 0 --max-tokens 2048 --timeout 600 --repeat 2 --markdown report.md --json report.json
 ```

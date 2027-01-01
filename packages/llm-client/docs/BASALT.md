@@ -58,7 +58,7 @@ and no ID-based storage.
 
 ```sh
 uv run examples/probe.py --transport responses --model Muse-Glimmer-1.5 \
-  --env direct default --temperature 0 --repeat 2 --timeout 600 \
+  --connection direct default --temperature 0 --repeat 2 --timeout 600 \
   --only late_system late_system_user_cache search_cache search_hoist_cache search_schema_copies \
   reasoning_effort response_schema assistant_call parallel_calls reversed_results \
   --markdown muse.md --json muse.json

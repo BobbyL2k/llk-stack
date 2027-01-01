@@ -10,7 +10,7 @@ from llk_stack.llm_client.core import Instruction, Text
 
 
 async def main() -> None:
-    settings = connection(os.getenv("LLM_ENV", "default"))
+    settings = connection(os.getenv("LLM_CONNECTION", "default"))
     async with Responses(
         base_url=settings["BASE_URL"],
         model=settings["MODEL_ID"],

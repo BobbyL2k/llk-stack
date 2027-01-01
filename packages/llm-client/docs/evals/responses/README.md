@@ -11,9 +11,9 @@ Run from the `llm-client` package. The default CLI transport remains Chat Comple
 
 ```sh
 uv run examples/probe.py --transport responses --list
-uv run examples/probe.py --transport responses --env direct --only item_replay additional_tools
-uv run examples/probe.py --transport responses --env default direct --temperature 0 --repeat 2 --only search_hoist_cache search_schema_copies late_system_user_cache --markdown placement.md
-uv run examples/probe.py --transport responses --env default direct --temperature 0 --repeat 2 --json responses.json --markdown responses.md
+uv run examples/probe.py --transport responses --connection direct --only item_replay additional_tools
+uv run examples/probe.py --transport responses --connection default direct --temperature 0 --repeat 2 --only search_hoist_cache search_schema_copies late_system_user_cache --markdown placement.md
+uv run examples/probe.py --transport responses --connection default direct --temperature 0 --repeat 2 --json responses.json --markdown responses.md
 ```
 
 All 66 probes use real `Responses` sessions and the same deterministic

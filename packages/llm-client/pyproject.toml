@@ -19,7 +19,6 @@ module-name = "llk_stack.llm_client"
 [dependency-groups]
 dev = [
     "pytest>=9.2.0",
-    "python-dotenv>=1.2.5",
     "ruff>=0.17.8",
     "ty>=1.5.0",
 ]

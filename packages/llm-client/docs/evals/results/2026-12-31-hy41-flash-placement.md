@@ -99,5 +99,5 @@ at a time. The following command generates synthetic data and uses no
 application handlers.
 
 ```sh
-uv run examples/probe.py --transport responses --model Hy4.1-Flash --env direct default --only late_system_user_cache search_hoist_cache search_schema_copies --temperature 0 --max-tokens 2048 --timeout 600 --repeat 2 --markdown report.md --json report.json
+uv run examples/probe.py --transport responses --model Hy4.1-Flash --connection direct default --only late_system_user_cache search_hoist_cache search_schema_copies --temperature 0 --max-tokens 2048 --timeout 600 --repeat 2 --markdown report.md --json report.json
 ```

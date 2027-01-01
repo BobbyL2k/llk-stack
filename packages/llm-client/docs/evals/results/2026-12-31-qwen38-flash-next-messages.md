@@ -206,5 +206,5 @@ at a time. The following command generates synthetic data and uses no
 application handlers.
 
 ```sh
-uv run examples/probe.py --transport messages --model Qwen3.8-Flash-Next --env direct default --bifrost default --temperature 0 --max-tokens 2048 --timeout 600 --repeat 2 --markdown report.md --json report.json
+uv run examples/probe.py --transport messages --model Qwen3.8-Flash-Next --connection direct default --bifrost default --temperature 0 --max-tokens 2048 --timeout 600 --repeat 2 --markdown report.md --json report.json
 ```

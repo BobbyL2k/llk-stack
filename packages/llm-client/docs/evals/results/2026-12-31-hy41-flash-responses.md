@@ -170,7 +170,7 @@ configured, use a fresh seed for cache tests. This runs the core survey
 and the three placement checks now included in the catalog.
 
 ```sh
-uv run examples/probe.py --transport responses --env direct default --temperature 0 --max-tokens 2048 --repeat 2 --markdown responses.md --json responses.json
+uv run examples/probe.py --transport responses --connection direct default --temperature 0 --max-tokens 2048 --repeat 2 --markdown responses.md --json responses.json
 ```
 
 The probe requesting `previous_response_id` explicitly enables storage

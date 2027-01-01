@@ -1,10 +1,9 @@
 """Select one complete connection for the examples."""
 
+import json
 import os
 import re
 from pathlib import Path
-
-from dotenv import dotenv_values
 
 from llk_stack.llm_client.backends.chat_completion import ChatCompletion
 from llk_stack.llm_client.profiles.qwen import Qwen38FlashNext
@@ -14,24 +13,27 @@ PACKAGE = Path(__file__).resolve().parents[1]
 
 def connection(name: str, directory: Path = PACKAGE) -> dict[str, str]:
     if name == "example" or not re.fullmatch(r"[A-Za-z0-9_-]+", name):
-        raise ValueError("Expected an environment name such as default or direct")
-    path = directory / (".env" if name == "default" else f".env.{name}")
+        raise ValueError("Expected an connection name such as default or direct")
+    path = directory / "connections" / f"{name}.json"
     if not path.is_file():
         raise FileNotFoundError(
-            f"Missing {path.name}. Copy .env.example and fill in the values."
+            f"Missing connections/{path.name}. Copy connections/example.json and fill in the values."
         )
-    values = dotenv_values(path, interpolate=False)
+    try:
+        values = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError:
+        raise ValueError(f"Invalid JSON in {path.name}") from None
     settings: dict[str, str] = {}
     for key in ("BASE_URL", "MODEL_ID", "API_KEY"):
-        value = values.get(key)
-        if not value or not value.strip():
-            raise ValueError(f"Missing {key} in {path.name}")
+        value = values.get(key) if isinstance(values, dict) else None
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"Expected a nonblank string for {key} in {path.name}")
         settings[key] = value
     return settings
 
 
 def example_client():
-    settings = connection(os.getenv("LLM_ENV", "default"))
+    settings = connection(os.getenv("LLM_CONNECTION", "default"))
     return ChatCompletion(
         base_url=settings["BASE_URL"],
         model=settings["MODEL_ID"],

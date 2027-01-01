@@ -69,7 +69,7 @@ in the main run. For Qwen and Muse run it separately with the second seed.
 Use fresh seeds to obtain independent cache measurements.
 
 ```sh
-uv run examples/probe.py --transport chat_completion --env direct default \
+uv run examples/probe.py --transport chat_completion --connection direct default \
   --model Qwen3.8-Flash-Next --seed 162041076966110 --temperature 0 \
   --max-tokens 2048 --timeout 600 --repeat 2 \
   --only client_visibility client_call client_types client_cache

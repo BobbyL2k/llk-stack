@@ -9,9 +9,9 @@ alone. Omit it if the configured base already contains `/anthropic`.
 
 ```sh
 uv run examples/probe.py --transport messages --list
-uv run examples/probe.py --transport messages --env direct --only reference_result reference_cache
-uv run examples/probe.py --transport messages --env direct default --bifrost default --only reference_late_cache reference_continuation_cache --temperature 0 --repeat 2 --markdown discovery.md
-uv run examples/probe.py --transport messages --env direct default --bifrost default --temperature 0 --repeat 2 --markdown messages.md --json messages.json
+uv run examples/probe.py --transport messages --connection direct --only reference_result reference_cache
+uv run examples/probe.py --transport messages --connection direct default --bifrost default --only reference_late_cache reference_continuation_cache --temperature 0 --repeat 2 --markdown discovery.md
+uv run examples/probe.py --transport messages --connection direct default --bifrost default --temperature 0 --repeat 2 --markdown messages.md --json messages.json
 ```
 
 On a multi-model server, [select one model per run](../../CONNECTIONS.md#messages-and-model-switching)

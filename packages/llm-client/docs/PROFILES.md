@@ -11,7 +11,7 @@ Preview the checks with `--list`. The second command sends real requests.
 
 ```sh
 uv run examples/probe.py --tune --list
-uv run examples/probe.py --tune --env default --json survey.json --markdown survey.md
+uv run examples/probe.py --tune --connection default --json survey.json --markdown survey.md
 ```
 
 `--tune` runs two trials with fresh markers by default. It skips the cache
@@ -25,7 +25,7 @@ These counts include the text baseline and all controls.
 | [`messages`](evals/messages/README.md#probe-catalog) | 6 | 36 | [`MessagesProfile`](PROVIDERS.md#messages) |
 
 Choose another transport with `--transport responses` or `--transport messages`.
-Use `--env direct default` to compare routes. Add `--bifrost default` for
+Use `--connection direct default` to compare routes. Add `--bifrost default` for
 Messages when `default` needs the gateway's Anthropic integration prefix.
 
 For a narrower question, replace `--tune` with `--repeat 2 --only` and the

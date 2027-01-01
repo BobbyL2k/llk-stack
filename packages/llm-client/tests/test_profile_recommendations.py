@@ -336,7 +336,7 @@ def test_cli_profiles_are_copyable_and_independent(
             str(path),
             "--transport",
             transport,
-            "--env",
+            "--connection",
             "direct",
             "proxy",
             *(["--tune"] if focused else ["--repeat", "2", "--only", *names]),

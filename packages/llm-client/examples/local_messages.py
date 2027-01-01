@@ -1,4 +1,4 @@
-"""Run with LLM_ENV=direct uv run examples/local_messages.py or add --bifrost."""
+"""Run with LLM_CONNECTION=direct uv run examples/local_messages.py or add --bifrost."""
 
 import argparse
 import asyncio
@@ -20,7 +20,7 @@ SEARCH = ToolDefinition(
 
 
 async def main(*, bifrost: bool) -> None:
-    settings = connection(os.getenv("LLM_ENV", "default"))
+    settings = connection(os.getenv("LLM_CONNECTION", "default"))
     async with Messages(
         base_url=messages_base_url(settings["BASE_URL"], bifrost=bifrost),
         model=settings["MODEL_ID"],

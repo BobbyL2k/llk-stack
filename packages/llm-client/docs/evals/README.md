@@ -8,26 +8,26 @@ own request shapes, output decoder and set of probes.
 
 Use the [probe CLI](../../examples/probe.py) from the `llm-client` package.
 Choose [named connections](../CONNECTIONS.md) for the model, engine and gateway
-combination you want to inspect. The route includes any server-side template,
-normalization or parsing. Compare two routes to narrow down where behavior changes.
+combination you want to inspect. The server may format messages into a prompt
+or parse model output into tool calls. Compare direct and gateway results
+to see whether the gateway changes what the client observes.
 
 ```sh
 uv run examples/probe.py --list
-uv run examples/probe.py --tune --env default --markdown survey.md
-uv run examples/probe.py --env default direct --only tool_names deferred_tool search_visibility
-uv run examples/probe.py --env default direct --temperature 0 --repeat 2 --json comparison.json --markdown comparison.md
+uv run examples/probe.py --tune --connection default --markdown survey.md
+uv run examples/probe.py --connection default direct --only tool_names deferred_tool search_visibility
+uv run examples/probe.py --connection default direct --temperature 0 --repeat 2 --json comparison.json --markdown comparison.md
 ```
 
 For [copyable production profiles](../PROFILES.md), `--tune` runs focused
 checks twice. Add `--list` to preview each probe, its evidence strength and
 limits without sending requests.
 
-With no arguments the CLI runs all probes on `LLM_ENV` or the default connection.
-A full successful pass makes 100 model requests per route per repeat, sequentially.
-Use `--only` for a smaller run. The text baseline always runs first. Output is
-limited to 2,048 tokens per request unless changed with `--max-tokens`. The eight cache
-probes each send two longer prompts. These are real requests and may incur charges.
-No function handlers are bound or executed.
+By default, all probes run on `LLM_CONNECTION` or `default`. A full pass costs
+100 requests per route per repeat. Cache probes use longer prompts.
+Use `--only` to select probes and `--max-tokens` to change the 2,048-token
+output limit. Requests may incur charges. Probes never execute real tools.
+
 See the [Hy4.1-Flash results](results/2026-12-31-hy41-flash.md) for a live
 comparison and the [controlled comparison](../RESEARCH.md#behavioral-probe-validation)
 for an example with deliberately discarded fields.

@@ -415,10 +415,17 @@ def test_cli_compares_two_connections_without_leaking_values(
     monkeypatch.setattr(
         settings, "connection", partial(settings.connection, directory=tmp_path)
     )
+    (tmp_path / "connections").mkdir()
     for name in ("default", "direct"):
-        path = tmp_path / (".env" if name == "default" else f".env.{name}")
+        path = tmp_path / "connections" / f"{name}.json"
         path.write_text(
-            f"API_KEY=secret-{name}\nMODEL_ID=test\nBASE_URL=https://{name}.invalid\n"
+            json.dumps(
+                {
+                    "API_KEY": f"secret-{name}",
+                    "MODEL_ID": "test",
+                    "BASE_URL": f"https://{name}.invalid",
+                }
+            )
         )
 
     payloads = {"default": [], "direct": []}
@@ -448,7 +455,7 @@ def test_cli_compares_two_connections_without_leaking_values(
         "argv",
         [
             "probe.py",
-            "--env",
+            "--connection",
             "default",
             "direct",
             "--only",
@@ -908,3 +915,13 @@ def test_no_think_schema_requires_absence_of_exposed_reasoning():
     _, normal, no_think = run(server, "tool_schema", "tool_schema_no_think")
     assert normal.status == Status.SUPPORTED
     assert no_think.status == Status.NOT_OBSERVED
+
+
+@pytest.mark.parametrize("content", ["{", "[]", '{"BASE_URL":42}', '{"BASE_URL":"  "}'])
+def test_invalid_connection_is_rejected(tmp_path, content):
+    from examples._connection import connection
+
+    (tmp_path / "connections").mkdir()
+    (tmp_path / "connections/default.json").write_text(content)
+    with pytest.raises(ValueError, match="default.json"):
+        connection("default", tmp_path)
