@@ -197,6 +197,8 @@ class Probe:
     run: Callable[[Trial], Awaitable[None]]
     # Paired probes keep the same hidden values while varying a task or field.
     marker_group: str | None = None
+    # Each group needs one successful alternative in the same repeat.
+    requires: tuple[tuple[str, ...], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -222,11 +224,21 @@ class Evaluator[F]:
                 "Expected probes, a positive repeat count and a positive token budget"
             )
         findings: list[Finding] = []
+        passed: list[set[str]] = [set() for _ in range(repeat)]
         for probe in probes:
             attempts = []
             for i in range(repeat):
                 if findings and findings[0].attempts[i].status != Status.SUPPORTED:
                     attempts.append(Attempt(Status.SKIPPED, "baseline failed", ()))
+                    continue
+                missing = next(
+                    (group for group in probe.requires if passed[i].isdisjoint(group)),
+                    None,
+                )
+                if missing is not None:
+                    attempts.append(
+                        Attempt(Status.SKIPPED, "requires " + " or ".join(missing), ())
+                    )
                     continue
                 trial = Trial(
                     open_client,
@@ -239,6 +251,7 @@ class Evaluator[F]:
                     await probe.run(trial)
                     if not trial.evidence:
                         raise RuntimeError(f"Empty probe {probe.name}")
+                    passed[i].add(probe.name)
                     attempt = Attempt(
                         Status.SUPPORTED, "all checks matched", tuple(trial.evidence)
                     )
@@ -257,7 +270,21 @@ evaluate = Evaluator(ProbeProfile)
 
 
 def select_probes(catalog: Sequence[Probe], names: Sequence[str]) -> tuple[Probe, ...]:
-    unknown = set(names).difference(p.name for p in catalog)
-    if unknown:
+    """Catalog order is execution order. Include transitive controls once."""
+    available: set[str] = set()
+    for probe in catalog:
+        if probe.name in available or any(
+            not group or not available.issuperset(group) for group in probe.requires
+        ):
+            raise ValueError(
+                f"Duplicate probe or invalid prerequisite order: {probe.name}"
+            )
+        available.add(probe.name)
+    wanted = set(names) if names else available
+    if unknown := wanted - available:
         raise ValueError(f"Unknown probes: {sorted(unknown)}")
-    return tuple(p for p in catalog if not names or p is catalog[0] or p.name in names)
+    for probe in reversed(catalog):
+        if probe.name in wanted:
+            for group in probe.requires:
+                wanted.update(group)
+    return tuple(p for p in catalog if p is catalog[0] or p.name in wanted)

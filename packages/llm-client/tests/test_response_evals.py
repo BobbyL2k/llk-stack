@@ -666,7 +666,7 @@ def test_repeated_search_is_a_miss_even_when_a_real_call_exists():
 def test_inline_tool_cache_keeps_the_initial_list_and_requires_both_names():
     results, bodies = run("inline_tool_cache")
     assert results[-1].status == Status.SUPPORTED
-    _, parent, branch = bodies
+    parent, branch = bodies[-2:]
     assert parent["tools"] == branch["tools"] and len(parent["tools"]) == 1
     assert branch["input"][-2]["type"] == "additional_tools"
     assert branch["input"][:-3] == parent["input"]
@@ -683,7 +683,7 @@ def test_inline_tool_cache_keeps_the_initial_list_and_requires_both_names():
 def test_first_late_tool_cache_has_no_request_wide_definitions():
     results, bodies = run("first_tool_cache")
     assert results[-1].status == Status.SUPPORTED
-    _, parent, branch = bodies
+    parent, branch = bodies[-2:]
     assert "tools" not in parent and "tools" not in branch
     assert branch["input"][:-3] == parent["input"]
     assert branch["input"][-2]["type"] == "additional_tools"
@@ -928,3 +928,30 @@ def test_asymmetric_role_reuse_is_inconclusive():
 
     findings, _ = run("late_system_user_cache", reply=one_direction)
     assert findings[-1].status == Status.INCONCLUSIVE
+
+
+@pytest.mark.parametrize("misses", [{1}, {2}, {1, 2}])
+def test_first_tool_needs_either_cache_control(misses):
+    endpoint = NativeEndpoint()
+    calls = 0
+
+    def server(body):
+        nonlocal calls
+        calls += 1
+        if calls in {2 * i + 1 for i in misses}:
+            return answer("wrong label")
+        return endpoint(body)
+
+    findings, requests = run("first_tool_cache", reply=server)
+    assert [f.probe for f in findings] == [
+        "text",
+        "prefix_cache",
+        "continuation_cache",
+        "first_tool_cache",
+    ]
+    if len(misses) == 2:
+        assert findings[-1].status == Status.SKIPPED
+        assert len(requests) == 5
+    else:
+        assert findings[-1].status == Status.SUPPORTED
+        assert len(requests) == 7

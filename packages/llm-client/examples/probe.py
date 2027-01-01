@@ -42,8 +42,6 @@ CATALOGS = {
 
 
 def progress(finding: Finding) -> None:
-    if finding.status == Status.SKIPPED:
-        return
     failed = [a.detail for a in finding.attempts if a.status != Status.SUPPORTED]
     fields = {
         e.thinking_field
@@ -338,7 +336,7 @@ def write_matrix(path: Path, report: dict) -> None:
             cells.append(
                 f"{finding['status']} ({len(attempts) - len(failed)}/{len(attempts)})"
             )
-            if failed and finding["status"] != Status.SKIPPED:
+            if failed:
                 notes.append(
                     f"- `{route}` · `{name}` · " + ", ".join(dict.fromkeys(failed))
                 )
@@ -516,7 +514,7 @@ def main():
         nargs="+",
         default=[],
         metavar="PROBE",
-        help="Select probes by name. The text baseline always runs.",
+        help="Select probes by name. Includes the text baseline and prerequisites.",
     )
     parser.add_argument(
         "--repeat",
@@ -569,7 +567,11 @@ def main():
     if args.list:
         for p in probes:
             scope = assessment(args.transport, p.name)
-            print(f"{p.name:32} {scope.strength:10} {p.description} — {scope.limit}")
+            requirements = " and ".join(" or ".join(group) for group in p.requires)
+            suffix = f" (requires {requirements})" if requirements else ""
+            print(
+                f"{p.name:32} {scope.strength:10} {p.description}{suffix} — {scope.limit}"
+            )
         return
     if args.repeat < 1 or args.max_tokens < 1:
         parser.error("Repeat count and token budget must be positive")

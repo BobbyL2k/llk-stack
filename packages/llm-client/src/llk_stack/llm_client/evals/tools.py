@@ -502,7 +502,12 @@ def search(invoke: bool, *, responses: bool = False) -> Probe:
 
 TOOLS = (
     Probe("tool_names", "Recover both hidden tool names", names),
-    Probe("tool_order", "Follow both declaration orders", order),
+    Probe(
+        "tool_order",
+        "Follow both declaration orders",
+        order,
+        requires=(("tool_names",),),
+    ),
     Probe("tool_description", "Read a marker only in the description", description),
     Probe("tool_call", "Emit a structured call with an opaque name", single),
     Probe(

@@ -174,7 +174,12 @@ def tool_cache(
         "inline": "Expose a late additional_tools item and reuse the fork",
         "first": "Expose the first function late and reuse the fork",
     }
-    return Probe(f"{mode}_tool_cache", description[mode], run)
+    requires = ()
+    if mode == "first":
+        requires = (("prefix_cache", "continuation_cache"),)
+    elif mode != "stable":
+        requires = (("stable_tool_cache",),)
+    return Probe(f"{mode}_tool_cache", description[mode], run, requires=requires)
 
 
 CACHE = (

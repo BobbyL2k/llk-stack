@@ -498,20 +498,40 @@ def test_cli_compares_two_connections_without_leaking_values(
         assert report["targets"]["default"]["profile"] is None
         assert "No profile. Resolve the text baseline" in console
         assert matrix.read_text().count("profile = ChatCompletionProfile(") == 1
-        assert payloads["default"] == payloads["direct"][:2]
+        # Only the direct route passed the unchanged-tool cache control.
+        shared = [
+            b
+            for b in payloads["direct"]
+            if not any(
+                t["function"]["name"].startswith("stock_")
+                for t in json.loads(b).get("tools", [])
+            )
+        ]
+        assert len(payloads["direct"]) - len(shared) == 2
+        assert payloads["default"] == shared[:2]
         assert report["targets"]["default"]["findings"][-1]["status"] == "skipped"
         assert "Comparison unavailable" in console
         assert "Comparison unavailable" in matrix.read_text()
         assert "Different verdicts" not in matrix.read_text()
         assert "skipped (0/2) | supported (2/2)" in matrix.read_text()
     else:
-        assert payloads["default"] == payloads["direct"]
+        # Only the direct route passed the unchanged-tool cache control.
+        shared = [
+            b
+            for b in payloads["direct"]
+            if not any(
+                t["function"]["name"].startswith("stock_")
+                for t in json.loads(b).get("tools", [])
+            )
+        ]
+        assert len(payloads["direct"]) - len(shared) == 2
+        assert payloads["default"] == shared
         assert report["targets"]["default"]["findings"][-1]["status"] == "not_observed"
         assert "not_observed (0/2) | supported (2/2)" in matrix.read_text()
         assert "default=not_observed" in console and "direct=supported" in console
         assert "Different verdicts" in matrix.read_text()
         assert "finish `stop`, calls 0" in matrix.read_text()
-        assert "both names eager (control)" in matrix.read_text()
+        assert "skipped` · requires stable_tool_cache" in matrix.read_text()
     for secret in ("secret-", "hidden test material", ".invalid", "Reply with exactly"):
         assert secret not in console + output.read_text() + matrix.read_text()
 
@@ -915,6 +935,26 @@ def test_no_think_schema_requires_absence_of_exposed_reasoning():
     _, normal, no_think = run(server, "tool_schema", "tool_schema_no_think")
     assert normal.status == Status.SUPPORTED
     assert no_think.status == Status.NOT_OBSERVED
+
+
+def test_dependency_outcomes_are_local_to_each_repeat():
+    requests = []
+
+    def server(body):
+        requests.append(body)
+        if len(requests) == 3:
+            return reply("missing names")
+        return reference(body)
+
+    baseline, names, order, description = run(
+        server, "tool_order", "tool_description", repeat=2
+    )
+    assert baseline.status == description.status == Status.SUPPORTED
+    assert names.status == order.status == Status.INCONCLUSIVE
+    assert order.attempts[0].status == Status.SKIPPED
+    assert not order.attempts[0].evidence
+    assert order.attempts[1].status == Status.SUPPORTED
+    assert len(requests) == 8
 
 
 @pytest.mark.parametrize("content", ["{", "[]", '{"BASE_URL":42}', '{"BASE_URL":"  "}'])

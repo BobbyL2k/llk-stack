@@ -44,9 +44,24 @@ See the [KV cache measurement method](../RESEARCH.md#kv-cache-measurement-method
 | `rejected` | The target request returned HTTP 400 or 422. This applies to the tested request shape. |
 | `inconclusive` | A prerequisite control failed, the response was incomplete, counters were insufficient or repeats disagreed. |
 | `error` | The route could not be assessed because of a connection, HTTP, authentication or decoding error. |
-| `skipped` | The text baseline failed for this trial. No dependent requests were made. |
+| `skipped` | A prerequisite failed for this repeat. The probe sent no requests. |
 
-The first unsuccessful step ends that attempt. An explicit rejection on a control
+Each repeat starts with [text](text.md). A failure stops that repeat on
+that route. Other probes run when their prerequisites pass. `--only`
+includes the prerequisites. Preview the selection with `--list`.
+
+- `tool_order` requires `tool_names`.
+- Expanded, deferred and inline tool cache checks require a hit with
+  [unchanged tools](stable_tool_cache.md). Without that control, a miss
+  tells us little about whether a new definition changed the prefix.
+- Responses [first_tool_cache](responses/first_tool_cache.md) requires
+  either `prefix_cache` or `continuation_cache`. Both controls run once
+  per repeat. An identical retry alone cannot demonstrate reuse after an edit.
+
+A cache hit suggests a shared prefix. Use the independent visibility and
+call probes to check what the model could read or invoke.
+
+Within a probe, the first unsuccessful step ends the attempt. A rejected control
 is inconclusive for the target. A transport error stays an error. Exit code 1
 indicates an unsuccessful baseline or an error in any attempt. A valid capability
 survey may contain rejected or unobserved features and still exit 0.
