@@ -76,11 +76,11 @@ uv run ../../tools/source-reviewer/server.py
   or **A** to add another. Save with **Ctrl+Enter** or cancel with **Esc**.
   A purple mark identifies lines with pending comments.
 - **Ctrl+Shift+Y** or the speech bubble beside Git toggles the comments
-  sidebar. The shortcut focuses the first **Edit** button when available.
+  sidebar. The shortcut focuses the first **Edit** or **Compare** button when available.
   Use **Edit** to change the text without moving the comment or changing
   its status. **Delete** asks for confirmation and removes the comment
-  from every revision. Choose **All
-  surviving comments** under the launch directory or **Current file**.
+  from every revision. Choose **All surviving comments** under the launch
+  directory or **Current file**.
   In a historical view, **Written at this commit** limits the list to
   comments created while browsing that revision. A location links to the
   first surviving line.
@@ -97,12 +97,39 @@ uv run ../../tools/source-reviewer/server.py
   and the selected comments. **Copy** puts it on the clipboard. Historical
   exports identify the commit because line numbers can differ locally.
 
-Comments follow Git blame origins across edits and renames. A partially
-replaced range shows only its remaining lines. An unstarred comment with no surviving
-lines is hidden until you browse a version where they exist. Uncommitted
-lines use a text fingerprint, file path and occurrence number in the same
-worktree. Matching repeated local lines is approximate, especially if the
-file is renamed or identical lines are reordered before committing.
+### Verify comments after a change
+
+In the working tree, open **Comments** with **Ctrl+Shift+Y** and click
+**N to verify** or choose **No surviving lines**. This lists comments under
+the launch directory that have lost every matching line, including starred
+comments. Pending comments come first. A partial match stays in the usual
+list with its surviving lines. The verification list is separate from export.
+
+1. Click **Compare**. Purple highlights the original lines. Green highlights
+   the nearby changed block in the working tree. If the lines were simply
+   removed, the reviewer shows surrounding code or indicates that the file
+   is gone. **More context** expands each excerpt from 2 to 20 lines on
+   each side. Click a file path to open the full file at that line in a new tab.
+2. When Git identifies commits that changed the lines, select one to see
+   the file immediately after that commit. Select **Working tree** to see
+   the current version again. These changes are clues for checking a fix.
+   No files are checked out and no comments are resolved automatically.
+3. Choose **Resolve** if the change addresses the comment. **Reopen**
+   returns it to pending. Use **←** and **→** for the previous and next
+   comments, and **Esc** to close. Resolved items remain accessible under
+   **No surviving lines** even when the pending count reaches zero.
+
+Comments follow Git blame origins across edits and renames. The reviewer
+loads the original file from the recorded revision when possible. For
+working-tree comments it uses the commits that introduced the lines, so
+one comment can have excerpts from several versions. History is limited to
+commits reachable from HEAD and files under the launch directory.
+
+Uncommitted lines use a text fingerprint, file path and occurrence number
+in the same worktree. The reviewer looks for matching text in later commits.
+Matching repeated lines is approximate, especially after a rename or reorder.
+If the text disappeared without ever being committed, the reviewer can show
+the comment and file path but cannot reconstruct that text.
 
 ## Read marks
 

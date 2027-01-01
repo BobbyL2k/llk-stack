@@ -15,6 +15,7 @@ import subprocess
 import sys
 from collections.abc import Generator
 from contextlib import closing
+from difflib import SequenceMatcher
 from functools import lru_cache
 from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -44,6 +45,7 @@ ASSETS = {
         "text/css",
         FORMAT.get_style_defs(".source") + (HERE / "style.css").read_text(),
     ),
+    "/comment-history.js": ("text/javascript", (HERE / "comment-history.js").read_text()),
     "/comments.js": ("text/javascript", (HERE / "comments.js").read_text()),
     "/review.js": ("text/javascript", (HERE / "review.js").read_text()),
 }
@@ -528,12 +530,15 @@ def delete_comment(number: int, original: str) -> bool:
         ).rowcount == 1
 
 
-def resolve_comment(number: int, resolved: bool) -> bool:
+def resolve_comment(number: int, resolved: bool, original: str | None = None) -> bool:
     if type(number) is not int or not 0 < number < 2**63 or type(resolved) is not bool:
+        raise ValueError
+    if original is not None and not valid_comment(original):
         raise ValueError
     with closing(sqlite3.connect(review_path())) as db, db:
         return db.execute(
-            "UPDATE comments SET resolved = ? WHERE id = ?", (resolved, number)
+            "UPDATE comments SET resolved = ? WHERE id = ? AND (? IS NULL OR body = ?)",
+            (resolved, number, original, original),
         ).rowcount == 1
 
 
@@ -578,23 +583,23 @@ def comment_index(path: Path) -> CommentIndex:
 
 
 @lru_cache(maxsize=128)
-def later_commits(root: Path, name: str, base: str, tip: str) -> frozenset[str]:
+def later_commits(root: Path, name: str, base: str, tip: str) -> tuple[str, ...]:
     # A local edit may since have been committed. Only consider lines
     # introduced after its original HEAD, never identical older text.
     if base == tip:
-        return frozenset()
+        return ()
     try:
-        output = git("rev-list", "--ancestry-path", f"{base}..{tip}", "--", name)
+        output = git("rev-list", "--reverse", "--ancestry-path", f"{base}..{tip}", "--", name)
     except subprocess.CalledProcessError:
-        return frozenset()  # Original HEAD may have been pruned.
-    return frozenset(output.decode().splitlines())
+        return ()  # Original HEAD may have been pruned.
+    return tuple(output.decode().splitlines())
 
 
 def file_comments(index: CommentIndex, data: Blame, name: str, tip: str) -> list[dict]:
     # Keep separate runs when edits split a commented range.
     matches: dict[Comment, list[list[int]]] = {}
     aliases = [
-        comment_keys(data, name, base, later_commits(Path.cwd(), name, base, tip))
+        comment_keys(data, name, base, frozenset(later_commits(Path.cwd(), name, base, tip)))
         for base in index.local_bases.get(str(Path(name).absolute()), ())
     ]
     for n, origin in enumerate(data.origins, 1):
@@ -657,16 +662,297 @@ def set_important(state: View, body: dict) -> bool:
     return True
 
 
+def scoped_anchors(index: CommentIndex) -> Generator[tuple[Comment, str, Key]]:
+    """Only expose origins inside this review root, even for deleted files."""
+    prefix = repository_prefix()
+    root = Path.cwd()
+    for key, attached in index.anchors.items():
+        sha, path, _ = key
+        if sha.startswith("local:"):
+            if not Path(path).is_relative_to(root):
+                continue
+            name = str(Path(path).relative_to(root))
+        elif path.startswith(prefix):
+            name = path.removeprefix(prefix)
+        else:
+            continue
+        if not name or Path(name).is_absolute() or ".." in Path(name).parts:
+            continue
+        for comment in attached:
+            yield comment, name, key
+
+
+@lru_cache(maxsize=64)
+def path_history(root: Path, base: str, tip: str, name: str) -> tuple[str, str]:
+    """Follow individual moves even if later edits replaced the entire file."""
+    if base == tip:
+        return name, ""
+    output = git(
+        "log", "--reverse", "--ancestry-path", "--no-show-signature", "--format=%H",
+        "--relative", "--name-status", "--diff-filter=RD", "-M", "-z",
+        f"{base}..{tip}", "--", ".",
+    )
+    fields = iter(output.decode(errors="surrogateescape").split("\0")[:-1])
+    commit = ""
+    for field in fields:
+        status = field.lstrip("\n")
+        if not status.startswith(("R", "D")):
+            commit = status
+            continue
+        old = next(fields)
+        new = next(fields) if status.startswith("R") else ""
+        if old == name:
+            if not new:
+                return name, commit
+            name = new
+    return name, ""
+
+
+def renamed_path(base: str, state: View, name: str) -> str | None:
+    """Find a rename within the launch directory, including staged moves."""
+    if name in state.names:
+        return name
+    tip = state.version if isinstance(state, Revision) else state.head.decode().strip()
+    name, deleted = path_history(Path.cwd(), base, tip, name)
+    if deleted:
+        return None
+    if name in state.names:
+        return name
+    if isinstance(state, Revision):
+        return None
+    output = git(
+        "diff", "--relative", "--name-status", "--diff-filter=R", "-M", "-z",
+        tip, "--", ".",
+    )
+    fields = iter(output.decode(errors="surrogateescape").split("\0")[:-1])
+    for _, old, new in zip(fields, fields, fields, strict=True):
+        if old == name and new in state.names:
+            return new
+    return None
+
+
+def line_ranges(numbers: list[int]) -> list[list[int]]:
+    runs = []
+    for number in sorted(set(numbers)):
+        if runs and runs[-1][1] == number - 1:
+            runs[-1][1] = number
+        else:
+            runs.append([number, number])
+    return runs
+
+
+def missing_comments(index: CommentIndex, live: set[int]) -> Generator[dict]:
+    # The counts scan must stay cheap. Only show original line numbers here
+    # when the anchors already refer to the exact revision that was reviewed.
+    pending: dict[Comment, list[tuple[str, Key]]] = {}
+    for comment, name, key in scoped_anchors(index):
+        if comment.id not in live:
+            pending.setdefault(comment, []).append((name, key))
+    for comment, anchors in pending.items():
+        files = sorted({name for name, _ in anchors})
+        item = {**comment._asdict(), "files": files}
+        if len(files) == 1 and all(key[0] == comment.revision for _, key in anchors):
+            item["originalRanges"] = line_ranges([key[2] for _, key in anchors])
+        yield item
+
+
+def excerpt(name: str, revision: str, lines: list[str], numbers: list[int], radius: int) -> dict:
+    """Return exact line numbers and merge any overlapping context blocks."""
+    ranges = line_ranges(numbers)
+    blocks = []
+    for first, last in ranges:
+        start, end = max(1, first - radius), min(len(lines), last + radius)
+        if blocks and start <= blocks[-1][1] + 1:
+            blocks[-1][1] = end
+        else:
+            blocks.append([start, end])
+    return {
+        "file": name, "revision": revision, "ranges": ranges,
+        "blocks": [[start, lines[start - 1:end]] for start, end in blocks],
+        "truncated": sum(end - start + 1 for start, end in blocks) < len(lines),
+    }
+
+
+def compare_lines(
+    name: str, base: str, before: Blame, numbers: list[int], target: View, radius: int
+) -> dict:
+    """Map the original selection to the corresponding changed blocks."""
+    revision = target.version if isinstance(target, Revision) else ""
+    new_name = renamed_path(base, target, name)
+    if not new_name:
+        return {"revision": revision, "message": "File is no longer tracked here."}
+    after = view_source(target, new_name)
+    if isinstance(after, str):
+        return {"file": new_name, "revision": revision, "message": after}
+    old_lines = before.text.split("\n")
+    new_lines = after.text.split("\n") if after.origins else []
+    changed, nearby = [], []
+    selected = {n - 1 for n in numbers}
+    for tag, i, j, start, end in SequenceMatcher(None, old_lines, new_lines).get_opcodes():
+        overlap = [k for k in range(i, j) if k in selected]
+        if not overlap:
+            continue
+        if tag == "equal":
+            nearby.extend(start + k - i + 1 for k in overlap)
+        elif tag == "delete":
+            if new_lines:
+                nearby.append(min(start + 1, len(new_lines)))
+        else:
+            changed.extend(range(start + 1, end + 1))
+    result = excerpt(new_name, revision, new_lines, changed + nearby, radius)
+    result["ranges"] = line_ranges(changed)
+    result["line"] = min(changed or nearby, default=1)
+    if not changed:
+        result["message"] = "No replacement block. Showing nearby lines." if new_lines else "File is empty."
+    return result
+
+
+def changing_commits(head: bytes, base: str, name: str, ranges: list[list[int]]) -> list[str]:
+    """Reverse blame calls the commit after each line's last appearance 'previous'."""
+    tip = head.decode().strip()
+    if base == tip:
+        return []
+    limits = [f"-L{first},{last}" for first, last in ranges]
+    try:
+        output = git(
+            "blame", "--reverse", "--porcelain", "--no-textconv", *limits,
+            f"{base}..{tip}", "--", name,
+        )
+    except subprocess.SubprocessError:
+        return []
+    return list(dict.fromkeys(
+        line.split(b" ", 2)[1].decode()
+        for line in output.split(b"\n") if line.startswith(b"previous ")
+    ))
+
+
+type SourceGroups = dict[tuple[str, str], list[int]]
+
+
+def local_sources(state: Snapshot, name: str, keys: set[Key]) -> SourceGroups:
+    """A local line may have been committed and then changed again."""
+    root = Path.cwd()
+    base = next(iter(keys))[0].split(":")[1]
+    groups: SourceGroups = {}
+    try:
+        require_commit(state.head, base)
+        later = later_commits(root, name, base, state.head.decode().strip())
+        commits = frozenset(later)
+        for sha in later:
+            view = revision_view(root, state.head, sha)
+            if name not in view.names:
+                continue
+            data = view_source(view, name)
+            if not isinstance(data, Blame):
+                continue
+            for n, key in enumerate(comment_keys(data, name, base, commits), 1):
+                if key in keys:
+                    groups.setdefault((sha, name), []).append(n)
+                    keys.remove(key)
+            if not keys:
+                break
+    except (OSError, subprocess.SubprocessError):
+        pass
+    if keys:
+        groups["", name] = []
+    return groups
+
+
+def comment_sources(state: Snapshot, number: int) -> SourceGroups:
+    """Reconstruct from the reviewed snapshot or the individual blame origins."""
+    index = comment_index(review_path())
+    groups: SourceGroups = {}
+    local: dict[str, set[Key]] = {}
+    revision = ""
+    for comment, name, key in scoped_anchors(index):
+        if comment.id != number:
+            continue
+        revision = comment.revision
+        sha, _, line = key
+        if sha.startswith("local:"):
+            local.setdefault(name, set()).add(key)
+        else:
+            groups.setdefault((sha, name), []).append(line)
+    if not groups and not local:
+        raise FileNotFoundError
+    for name, keys in local.items():
+        groups.update(local_sources(state, name, keys))
+
+    # A selection may span several blame commits or predate a rename. Recover
+    # its positions in the actual reviewed version when those keys still match.
+    root = Path.cwd()
+    if revision and any(sha != revision for sha, _ in groups):
+        try:
+            reviewed = revision_view(root, state.head, revision)
+            recovered: SourceGroups = {}
+            for sha, name in groups:
+                require_commit(state.head, sha)
+                original = renamed_path(sha, reviewed, name)
+                if not original or (revision, original) in recovered:
+                    continue
+                data = view_source(reviewed, original)
+                if isinstance(data, Blame):
+                    for n, origin in enumerate(data.origins, 1):
+                        if any(c.id == number for c in index.anchors.get(origin.key, ())):
+                            recovered.setdefault((revision, original), []).append(n)
+            if sum(map(len, recovered.values())) == sum(map(len, groups.values())):
+                return recovered
+        except (FileNotFoundError, subprocess.SubprocessError):
+            pass  # Original blame commits can still be available.
+    return groups
+
+
+def comment_context(
+    state: Snapshot, number: int, compare: str = "", *, expanded: bool = False
+) -> list[dict]:
+    root = Path.cwd()
+    radius = 20 if expanded else 2
+    groups = comment_sources(state, number)
+    target = revision_view(root, state.head, compare) if compare else state
+    sections = []
+    for (base, name), numbers in groups.items():
+        section = {"file": name, "revision": base}
+        sections.append(section)
+        if not base:
+            section["message"] = "These lines were uncommitted. No matching text was found in Git history."
+            if name in target.names:
+                section["after"] = {"file": name, "revision": compare}
+            continue
+        try:
+            original = revision_view(root, state.head, base)
+            if name not in original.names:
+                raise FileNotFoundError
+            before = view_source(original, name)
+            if isinstance(before, str):
+                section["message"] = before
+                continue
+            if not numbers or min(numbers) < 1 or max(numbers) > len(before.origins):
+                raise FileNotFoundError
+            section["before"] = excerpt(name, base, before.text.split("\n"), numbers, radius)
+            section["changes"] = changing_commits(state.head, base, name, section["before"]["ranges"])
+            if name not in state.names:
+                # Reverse blame has no "previous" record when the file itself is deleted.
+                _, deleted = path_history(root, base, state.head.decode().strip(), name)
+                if deleted and deleted not in section["changes"]:
+                    section["changes"].append(deleted)
+            section["after"] = compare_lines(name, base, before, numbers, target, radius)
+        except (OSError, subprocess.SubprocessError):
+            section["message"] = "Could not load this file from Git history."
+    return sections
+
+
 type CommitCounts = dict[str, dict[str, tuple[int, int]]]
 
 
 def tree_counts(
     state: View | None = None, *, by_commit: CommitCounts | None = None,
-    comments: list[dict] | None = None,
+    comments: list[dict] | None = None, missing: list[dict] | None = None,
 ) -> dict[str, tuple[int, int]]:
     with scan_lock:
         state = state or snapshot()
         read = read_marks(review_path())
+        if missing is not None and comments is None:
+            comments = []
         index = comment_index(review_path()) if comments is not None else None
         tip = state.version if isinstance(state, Revision) else state.head.decode().strip()
         counts = {}
@@ -699,8 +985,10 @@ def tree_counts(
                 n, length = counts.get(parent + "/", (0, 0))
                 counts[parent + "/"] = n + unread, length + total
                 parent = parent.rpartition("/")[0]
-        if index and index.saved and comments is not None:
+        if index and comments is not None:
             live = {comment["id"] for comment in comments}
+            if missing is not None and isinstance(state, Snapshot) and index.anchors:
+                missing.extend(missing_comments(index, live))
             comments.extend(item for number, item in index.saved.items() if number not in live)
         return counts
 
@@ -1000,7 +1288,7 @@ class Handler(BaseHTTPRequestHandler):
                 state = revision_view(Path.cwd(), state.head, revision)
             if self.path.startswith("/comments"):
                 if self.path == "/comments/status":
-                    saved = resolve_comment(body["id"], body["resolved"])
+                    saved = resolve_comment(body["id"], body["resolved"], body.get("original"))
                 elif self.path == "/comments/important":
                     saved = set_important(state, body)
                 elif self.path == "/comments/delete":
@@ -1052,7 +1340,7 @@ class Handler(BaseHTTPRequestHandler):
         url = urlsplit(self.path)
         if url.path in ASSETS:
             mime, body = ASSETS[url.path]
-        elif url.path in ("/", "/counts", "/version", "/commit"):
+        elif url.path in ("/", "/counts", "/version", "/commit", "/comments/context"):
             try:
                 assert isinstance(self.server, ReviewServer)
                 state = self.server.state
@@ -1075,14 +1363,24 @@ class Handler(BaseHTTPRequestHandler):
                 elif url.path == "/commit":
                     sha = query.get("sha", [""])[0]
                     mime, body = "application/json", json.dumps(commit_details(state.head, sha))
+                elif url.path == "/comments/context":
+                    raw_id = query.get("id", [""])[0]
+                    if not re.fullmatch("[0-9]{1,19}", raw_id):
+                        raise FileNotFoundError
+                    target = query.get("compare", [""])[0]
+                    sections = comment_context(
+                        self.server.state, int(raw_id), target, expanded=query.get("more") == ["1"]
+                    )
+                    mime, body = "application/json", json.dumps(sections)
                 elif url.path == "/counts":
                     by_commit: CommitCounts = {}
                     comments = []
-                    counts = tree_counts(state, by_commit=by_commit, comments=comments)
+                    missing = []
+                    counts = tree_counts(state, by_commit=by_commit, comments=comments, missing=missing)
                     prefix = repository_prefix()
                     mime, body = "application/json", json.dumps(
                         {"counts": counts, "byCommit": by_commit,
-                         "comments": comments, "prefix": prefix}
+                         "comments": comments, "prefix": prefix, "missing": missing}
                     )
                 else:
                     mime = "text/html"
@@ -1113,7 +1411,10 @@ class Handler(BaseHTTPRequestHandler):
             "default-src 'self'; frame-ancestors 'none'; base-uri 'none'",
         )
         self.end_headers()
-        self.wfile.write(data)
+        try:
+            self.wfile.write(data)
+        except (BrokenPipeError, ConnectionResetError):
+            pass  # The browser can cancel a comparison when moving to the next comment.
 
 
 def main() -> None:

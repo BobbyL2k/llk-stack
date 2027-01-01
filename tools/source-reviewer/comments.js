@@ -28,6 +28,7 @@ showImportant.onchange = () => {
 };
 
 if (revision) {
+  scope.querySelector('[value=missing]').remove();
   warning.hidden = false;
   warning.textContent = 'At ' + revision.slice(0, 8) + ' · Line numbers may differ from the working tree.';
 } else {
@@ -37,6 +38,7 @@ scope.value = sessionStorage.getItem('review.scope') || 'all';
 if (!scope.value) scope.value = 'all';
 scope.onchange = () => {
   sessionStorage.setItem('review.scope', scope.value);
+  commentList.scrollTop = 0;
   omitted.clear();
   includedOutside.clear();
   renderComments();
@@ -84,7 +86,8 @@ function updateSelection() {
   exportButton.disabled = !count || commentWrites > 0;
 }
 
-function showComments(items, prefix) {
+function showComments(items, prefix, missing = []) {
+  setMissingComments(missing);
   comments = (items || []).filter(item => item.savedRanges || fileLinks.has(item.file));
   repositoryPrefix = prefix || '';
   for (const line of source.querySelectorAll('.commented')) line.classList.remove('commented');
@@ -99,6 +102,14 @@ function showComments(items, prefix) {
 }
 
 function renderComments() {
+  const reviewing = scope.value === 'missing';
+  commentView.classList.toggle('reviewing', reviewing);
+  document.querySelector('#missing-description').hidden = !reviewing;
+  if (reviewing) {
+    scoped = [];
+    renderMissingComments();
+    return;
+  }
   const byLocation = (a, b) => a.file.localeCompare(b.file) ||
     (a.ranges[0] || a.savedRanges[0])[0] - (b.ranges[0] || b.savedRanges[0])[0] || a.id - b.id;
   const active = comments.filter(inScope).sort(byLocation);
@@ -146,13 +157,16 @@ function renderComments() {
     const status = document.createElement('button');
     status.textContent = comment.resolved ? 'Resolved · Reopen' : 'Resolve';
     status.onclick = () => changeFlag(status, '/comments/status', {
-      id: comment.id, resolved: !comment.resolved
+      id: comment.id, resolved: !comment.resolved, original: comment.text
     });
     const actions = document.createElement('footer');
     const remove = document.createElement('button');
     remove.textContent = 'Delete';
     remove.className = 'delete';
     remove.onclick = () => confirmDelete(comment);
+    if (!comment.ranges.length && missingComments.some(item => item.id === comment.id)) {
+      actions.append(compareButton(comment.id));
+    }
     actions.append(edit, status, remove);
     row.append(check, link, star, text, actions);
     commentList.append(row);
@@ -224,6 +238,7 @@ async function saveComment(url, body) {
       body: JSON.stringify({...body, rev: revision, version: document.body.dataset.version})
     });
     if (response.status === 409) {
+      if (url === '/comments/status') throw new Error('Comment changed. Refresh and review it again.');
       if (url === '/comments/delete') throw new Error('Comment changed or already deleted. Refresh and try again.');
       if (body.original) throw new Error('This comment changed. Copy your draft and refresh before retrying.');
       throw new Error(body.id ? 'Comment unavailable. Refresh to try again.'
@@ -330,6 +345,10 @@ draft.form.onsubmit = async event => {
       await saveComment('/comments', {...targetLines, text: draft.value});
     }
     compose.close();
+    if (!editing && scope.value === 'missing') {
+      scope.value = 'all';
+      scope.onchange();
+    }
     showSidebar(commentView);
     if (fromSidebar) {
       commentList.querySelector(`.edit-comment[data-id="${editing.id}"]`)?.focus();

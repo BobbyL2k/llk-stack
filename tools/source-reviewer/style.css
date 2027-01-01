@@ -421,3 +421,97 @@ main:has(#schema-alert) { grid-template-rows: auto 56px minmax(0, 1fr) auto; }
   font: 20px/1 system-ui;
 }
 #comments #comment-list .star[aria-pressed="true"] { color: #ae6600; }
+
+/* Verification of comments whose lines are gone from the working tree. */
+.comments-heading, .comparison-heading, .excerpt-heading, #comparison-targets {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.comments-heading { justify-content: space-between; margin-bottom: 10px; }
+#comments .comments-heading h2, #comparison h2 { margin: 0; }
+#comments #verify-comments:enabled { background: #fff0cb; color: #804503; }
+#comments #verify-comments:enabled:hover { background: #ffe4a6; }
+#comments.reviewing :is(.important-filter, .comment-actions, #verify-comments),
+#comments.reviewing > footer { display: none; }
+#missing-description { font-size: 12px; line-height: 1.5; color: #52627b; margin-top: 10px; }
+#comments.reviewing #comment-list article { grid-template-columns: minmax(0, 1fr); }
+#comments.reviewing article strong { font: 600 12px/1.5 monospace; }
+#comments.reviewing footer { align-items: center; }
+#comments.reviewing footer code { margin-right: auto; color: var(--muted); font-size: 11px; }
+#comments #comment-list .compare-comment:enabled { background: #e5edff; }
+#comments #comment-list .compare-comment:enabled:hover { background: #d7e5ff; }
+#comparison[open] {
+  width: min(1200px, 96vw);
+  max-width: 96vw;
+  max-height: 94dvh;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+.comparison-heading, #comparison footer { padding: 12px 18px; }
+.comparison-heading { border-bottom: 1px solid var(--border); }
+#comparison-status {
+  font-size: 12px;
+  padding: 3px 8px;
+  background: #fff0cb;
+  color: #804503;
+  border-radius: 5px;
+}
+#comparison-status.resolved { background: #ddf6ec; color: #196852; }
+#close-comparison { margin-left: auto; }
+#comparison-body { overflow: auto; padding: 16px 18px; }
+#comparison-text { line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+#comparison-targets { margin: 14px 0; color: var(--muted); font-size: 12px; }
+#comparison-targets button {
+  border: 1px solid var(--border);
+  text-align: left;
+  color: #324259;
+  overflow-wrap: anywhere;
+}
+#comparison-targets button[aria-pressed="true"] {
+  color: #1b4ab2;
+  background: #e5edff;
+  border-color: #a5bef5;
+}
+#expand-context { margin-left: auto; }
+.comparison-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+  font-size: 13px;
+}
+.comparison-pair + .comparison-pair { margin-top: 16px; }
+.comparison-pair > p:only-child { grid-column: 1 / -1; }
+.comparison-pair p { color: var(--muted); margin: 14px; overflow-wrap: anywhere; }
+.excerpt-heading { background: #f6f8fc; padding: 10px 12px; border-bottom: 1px solid var(--border); }
+.excerpt-heading code { font-size: 12px; color: var(--muted); }
+.excerpt-heading a { margin-left: auto; color: var(--blue); font-size: 12px; overflow-wrap: anywhere; }
+.excerpt-heading a:hover { text-decoration: underline; }
+.updated { border-left: 1px solid var(--border); }
+.excerpt { padding: 5px 0; }
+.excerpt + .excerpt { border-top: 1px dashed var(--border); }
+.excerpt > div { display: flex; font: 12px/1.55 ui-monospace, 'DejaVu Sans Mono', monospace; }
+.excerpt span { flex: none; width: 6ch; text-align: right; padding: 2px 1ch 2px 0; color: #687990; user-select: none; }
+.excerpt code {
+  color: inherit;
+  font: inherit;
+  padding: 2px 10px;
+  border-left: 1px solid #1c283b14;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 4;
+}
+.original .highlight { background: #f2eaff; box-shadow: inset 3px 0 #9252d3; }
+.updated .highlight { background: #e2f7ee; box-shadow: inset 3px 0 #48a587; }
+#comparison footer { border-top: 1px solid var(--border); justify-content: flex-start; }
+#comparison-position { color: var(--muted); font-size: 12px; }
+#resolve-comparison { margin-left: auto; }
+@media (max-width: 760px) {
+  .comparison-pair { grid-template-columns: minmax(0, 1fr); }
+  .updated { border-left: none; border-top: 1px solid var(--border); }
+  #comparison-body, .comparison-heading, #comparison footer { padding: 10px; }
+}

@@ -96,7 +96,7 @@ async function loadCounts(initial = false) {
     const data = await response.json();
     counts = new Map(Object.entries(data.counts));
     byCommit = new Map(Object.entries(data.byCommit));
-    showComments(data.comments, data.prefix);
+    showComments(data.comments, data.prefix, data.missing);
     only.disabled = false;
     document.querySelector('#error').hidden = true;
   } catch {
@@ -206,7 +206,10 @@ document.addEventListener('keydown', event => {
     else if (event.key.toLowerCase() === 'g') gitButton.click();
     else if (event.key.toLowerCase() === 'y') {
       commentButton.click();
-      if (!commentView.hidden) (commentView.querySelector('.edit-comment') || commentButton).focus();
+      if (!commentView.hidden) {
+        const first = commentView.querySelector('.edit-comment') || commentView.querySelector('.compare-comment');
+        (first || commentButton).focus();
+      }
     } else historyPanel.open = !historyPanel.open;
   } else if (event.target.closest('select')) {
     return;
@@ -455,7 +458,8 @@ function moveCursor(line, extend = false) {
 }
 
 function followLink() {
-  const target = source.querySelector('.line:target');
+  // Deferred scripts can run before the browser applies :target on a new tab.
+  const target = /^#L\d+$/.test(location.hash) && document.getElementById(location.hash.slice(1));
   moveCursor(target || source.querySelector('.line'));
   cursorActive = !!target;
 }
