@@ -18,6 +18,14 @@ let editing;
 let fromSidebar;
 let commentWrites = 0;
 const omitted = new Set();
+const includedOutside = new Set();
+const showImportant = document.querySelector('#show-important');
+showImportant.checked = localStorage.getItem('review.showImportant') !== 'false';
+showImportant.onchange = () => {
+  localStorage.setItem('review.showImportant', showImportant.checked);
+  includedOutside.clear();
+  renderComments();
+};
 
 if (revision) {
   warning.hidden = false;
@@ -30,6 +38,7 @@ if (!scope.value) scope.value = 'all';
 scope.onchange = () => {
   sessionStorage.setItem('review.scope', scope.value);
   omitted.clear();
+  includedOutside.clear();
   renderComments();
 };
 
@@ -37,20 +46,46 @@ function locationLabel(path, ranges) {
   return path + ':' + ranges.map(([start, end]) => start === end ? start : start + '-' + end).join(', ');
 }
 
+function commentLocation(comment, prefix = '') {
+  const path = prefix + comment.file;
+  if (comment.ranges.length) return locationLabel(path, comment.ranges);
+  const version = comment.savedRevision?.slice(0, 8) || 'working tree';
+  return locationLabel(path, comment.savedRanges) + ' · Saved in ' + version + ' · No matching lines';
+}
+
+function inScope(comment) {
+  if (!comment.ranges.length) return false;
+  if (scope.value === 'file') return comment.file === current?.title;
+  if (scope.value === 'revision') return comment.revision === revision;
+  return true;
+}
+
+function isSelected(comment) {
+  return !comment.resolved && (inScope(comment) ? !omitted.has(comment.id) : includedOutside.has(comment.id));
+}
+
+function setSelected(comment, selected) {
+  if (inScope(comment)) {
+    if (selected) omitted.delete(comment.id);
+    else omitted.add(comment.id);
+  } else if (selected) includedOutside.add(comment.id);
+  else includedOutside.delete(comment.id);
+}
+
 function selectedComments() {
-  return scoped.filter(comment => !comment.resolved && !omitted.has(comment.id));
+  return scoped.filter(isSelected);
 }
 
 function updateSelection() {
   const count = selectedComments().length;
   document.querySelector('#selected-count').textContent = count + ' selected';
-  document.querySelector('#select-all').disabled = !scoped.some(c => !c.resolved && omitted.has(c.id));
+  document.querySelector('#select-all').disabled = !scoped.some(c => !c.resolved && !isSelected(c));
   document.querySelector('#select-none').disabled = !count;
   exportButton.disabled = !count || commentWrites > 0;
 }
 
 function showComments(items, prefix) {
-  comments = (items || []).filter(item => fileLinks.has(item.file));
+  comments = (items || []).filter(item => item.savedRanges || fileLinks.has(item.file));
   repositoryPrefix = prefix || '';
   for (const line of source.querySelectorAll('.commented')) line.classList.remove('commented');
   for (const comment of comments) {
@@ -64,28 +99,32 @@ function showComments(items, prefix) {
 }
 
 function renderComments() {
-  scoped = comments.filter(comment => {
-    if (scope.value === 'file') return comment.file === current?.title;
-    if (scope.value === 'revision') return comment.revision === revision;
-    return true;
-  }).sort((a, b) => a.file.localeCompare(b.file) || a.ranges[0][0] - b.ranges[0][0] || a.id - b.id);
+  const byLocation = (a, b) => a.file.localeCompare(b.file) ||
+    (a.ranges[0] || a.savedRanges[0])[0] - (b.ranges[0] || b.savedRanges[0])[0] || a.id - b.id;
+  const active = comments.filter(inScope).sort(byLocation);
+  const outside = comments.filter(c => c.important && !inScope(c)).sort(byLocation);
+  scoped = showImportant.checked ? active.concat(outside) : active;
   const scroll = commentList.scrollTop;
   commentList.replaceChildren();
   if (!scoped.length) commentList.textContent = 'No comments in this scope.';
   for (const comment of scoped) {
+    if (comment === outside[0]) {
+      const heading = document.createElement('h3');
+      heading.textContent = 'Outside scope · ' + outside.length;
+      commentList.append(heading);
+    }
     const row = document.createElement('article');
     row.classList.toggle('resolved', comment.resolved);
     const check = document.createElement('input');
     check.type = 'checkbox';
-    check.checked = !comment.resolved && !omitted.has(comment.id);
+    check.checked = isSelected(comment);
     check.disabled = comment.resolved;
-    const link = document.createElement('a');
-    link.textContent = locationLabel(comment.file, comment.ranges);
-    link.href = fileLinks.get(comment.file).href + '#L' + comment.ranges[0][0];
+    const link = document.createElement(comment.ranges.length ? 'a' : 'span');
+    link.textContent = commentLocation(comment);
+    if (comment.ranges.length) link.href = fileLinks.get(comment.file).href + '#L' + comment.ranges[0][0];
     check.setAttribute('aria-label', 'Select ' + link.textContent);
     check.onchange = () => {
-      if (check.checked) omitted.delete(comment.id);
-      else omitted.add(comment.id);
+      setSelected(comment, check.checked);
       updateSelection();
     };
     const text = document.createElement('div');
@@ -95,29 +134,44 @@ function renderComments() {
     edit.textContent = 'Edit';
     edit.dataset.id = comment.id;
     edit.onclick = () => openEditor(comment, true);
+    const star = document.createElement('button');
+    star.className = 'star';
+    star.setAttribute('aria-label', 'Important');
+    star.setAttribute('aria-pressed', String(comment.important));
+    star.title = comment.important ? 'Remove importance' : 'Mark important';
+    star.textContent = comment.important ? '★' : '☆';
+    star.onclick = () => changeFlag(star, '/comments/important', {
+      id: comment.id, file: comment.file, important: !comment.important
+    });
     const status = document.createElement('button');
     status.textContent = comment.resolved ? 'Resolved · Reopen' : 'Resolve';
-    status.onclick = async () => {
-      status.disabled = true;
-      try {
-        await saveComment('/comments/status', {id: comment.id, resolved: !comment.resolved});
-      } catch (error) {
-        status.disabled = false;
-        notice.textContent = error.message;
-        notice.hidden = false;
-      }
-    };
+    status.onclick = () => changeFlag(status, '/comments/status', {
+      id: comment.id, resolved: !comment.resolved
+    });
     const actions = document.createElement('footer');
     const remove = document.createElement('button');
     remove.textContent = 'Delete';
     remove.className = 'delete';
     remove.onclick = () => confirmDelete(comment);
     actions.append(edit, status, remove);
-    row.append(check, link, text, actions);
+    row.append(check, link, star, text, actions);
     commentList.append(row);
   }
   commentList.scrollTop = scroll;
   updateSelection();
+}
+
+async function changeFlag(button, url, body) {
+  button.disabled = true;
+  try {
+    await saveComment(url, body);
+    const row = commentList.querySelector(`.edit-comment[data-id="${body.id}"]`)?.closest('article');
+    if (button.classList.contains('star')) row?.querySelector('.star').focus({preventScroll: true});
+  } catch (error) {
+    button.disabled = false;
+    notice.textContent = error.message;
+    notice.hidden = false;
+  }
 }
 
 const deletion = document.querySelector('#delete-comment');
@@ -129,7 +183,7 @@ deletion.oncancel = event => {
 };
 
 function confirmDelete(comment) {
-  deletion.querySelector('code').textContent = locationLabel(comment.file, comment.ranges);
+  deletion.querySelector('code').textContent = commentLocation(comment);
   deletion.querySelector('blockquote').textContent = comment.text;
   const errorMessage = deletion.querySelector('[role=alert]');
   errorMessage.textContent = '';
@@ -150,11 +204,11 @@ function confirmDelete(comment) {
 }
 
 document.querySelector('#select-all').onclick = () => {
-  omitted.clear();
+  for (const comment of scoped) if (!comment.resolved) setSelected(comment, true);
   renderComments();
 };
 document.querySelector('#select-none').onclick = () => {
-  for (const comment of scoped) if (!comment.resolved) omitted.add(comment.id);
+  for (const comment of scoped) if (!comment.resolved) setSelected(comment, false);
   renderComments();
 };
 
@@ -178,6 +232,7 @@ async function saveComment(url, body) {
     if (!response.ok) throw new Error('Could not save the comment. Try again.');
     marks = (await response.json()).marks;
     if (body.resolved === false) omitted.delete(body.id);
+    if (body.resolved || body.important === false) includedOutside.delete(body.id);
     await loadCounts();
   } finally {
     pending--;
@@ -205,7 +260,7 @@ async function startComment() {
   for (const comment of matches) {
     const button = document.createElement('button');
     const label = document.createElement('strong');
-    label.textContent = locationLabel(comment.file, comment.ranges) + (comment.resolved ? ' · Resolved' : '');
+    label.textContent = commentLocation(comment) + (comment.resolved ? ' · Resolved' : '');
     const snippet = document.createElement('span');
     snippet.textContent = comment.text;
     button.append(label, snippet);
@@ -223,7 +278,7 @@ function openEditor(comment = null, sidebar = false) {
   compose.querySelector('h2').textContent = editing ? 'Edit comment' : 'Add comment';
   compose.querySelector('[type=submit]').textContent = editing ? 'Save changes' : 'Save comment';
   compose.querySelector('code').textContent = editing
-    ? locationLabel(editing.file, editing.ranges)
+    ? commentLocation(editing)
     : locationLabel(targetLines.file, [[targetLines.first, targetLines.last]]);
   compose.querySelector('[role=alert]').textContent = '';
   draft.value = editing?.text || '';
@@ -310,7 +365,7 @@ exportButton.onclick = () => {
   if (commentWrites) return;
   const context = revision ? 'Commit ' + revision + ' (historical line numbers)' : 'Working tree';
   const entries = selectedComments().map(comment =>
-    locationLabel(repositoryPrefix + comment.file, comment.ranges) + '\n' + comment.text
+    commentLocation(comment, repositoryPrefix) + '\n' + comment.text
   );
   output.value = [context, ...entries].join('\n\n');
   preview.querySelector('[role=status]').textContent = '';

@@ -12,6 +12,7 @@ import os
 import re
 import sqlite3
 import subprocess
+import sys
 from collections.abc import Generator
 from contextlib import closing
 from functools import lru_cache
@@ -107,6 +108,63 @@ def tree(names: list[str], selected: str, prefix: str = "", revision: str = "") 
 type Key = tuple[str, str, int]  # Commit, original repository path, original line.
 
 
+# Tables are created independently on the first mark or comment. Keep these
+# definitions as the single source of truth for both creation and validation.
+SCHEMA = {
+    "marks": """
+        CREATE TABLE IF NOT EXISTS marks (
+            sha TEXT, path TEXT, line INTEGER,
+            PRIMARY KEY (sha, path, line)
+        ) WITHOUT ROWID
+    """,
+    "important_comments": """
+        CREATE TABLE IF NOT EXISTS important_comments (
+            comment_id INTEGER PRIMARY KEY REFERENCES comments(id) ON DELETE CASCADE,
+            path TEXT NOT NULL, ranges TEXT NOT NULL, revision TEXT NOT NULL
+        )
+    """,
+    "comments": """
+        CREATE TABLE IF NOT EXISTS comments (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, revision TEXT NOT NULL,
+            body TEXT NOT NULL, anchors TEXT NOT NULL,
+            resolved INTEGER NOT NULL DEFAULT 0
+        )
+    """,
+}
+
+
+def schema_tokens(sql: str) -> list[str]:
+    # SQLite drops IF NOT EXISTS and may quote names after a table rename.
+    tokens = re.findall(r'\w+|[^\s"`\[\];]', sql.casefold())
+    if tokens[2:5] == ["if", "not", "exists"]:
+        del tokens[2:5]
+    return tokens
+
+
+def schema_warning(path: Path) -> str:
+    if not path.exists():
+        return ""
+    try:
+        with closing(sqlite3.connect(path.absolute().as_uri() + "?mode=ro", uri=True)) as db:
+            tables = db.execute(
+                "SELECT name, sql FROM sqlite_schema "
+                "WHERE type IN ('table', 'view') AND name NOT GLOB 'sqlite_*'"
+            )
+            mismatches = [
+                name for name, sql in tables
+                if schema_tokens(sql) != schema_tokens(SCHEMA.get(name.casefold(), ""))
+            ]
+    except sqlite3.Error as error:
+        return f"Cannot check the review database schema ({error})."
+    if not mismatches:
+        return ""
+    return (
+        f"Review database schema mismatch in {', '.join(sorted(mismatches))}. "
+        "Back up source-reviewer.sqlite3 and arrange a one-off migration. "
+        "The reviewer does not migrate data automatically."
+    )
+
+
 def read_marks(path: Path) -> set[Key]:
     if not path.exists():
         return set()
@@ -119,12 +177,7 @@ def read_marks(path: Path) -> set[Key]:
 
 def set_read(path: Path, keys: list[Key], value: bool) -> None:
     with closing(sqlite3.connect(path)) as db, db:
-        db.execute("""
-            CREATE TABLE IF NOT EXISTS marks (
-                sha TEXT, path TEXT, line INTEGER,
-                PRIMARY KEY (sha, path, line)
-            ) WITHOUT ROWID
-        """)
+        db.execute(SCHEMA["marks"])
         if value:
             db.executemany("INSERT OR IGNORE INTO marks VALUES (?, ?, ?)", keys)
         else:
@@ -436,13 +489,7 @@ def add_comment(state: View, body: dict) -> bool:
     keys = list(islice(anchors, first - 1, last))
     revision = state.version if isinstance(state, Revision) else ""
     with closing(sqlite3.connect(review_path())) as db, db:
-        db.execute("""
-            CREATE TABLE IF NOT EXISTS comments (
-                id INTEGER PRIMARY KEY AUTOINCREMENT, revision TEXT NOT NULL,
-                body TEXT NOT NULL, anchors TEXT NOT NULL,
-                resolved INTEGER NOT NULL DEFAULT 0
-            )
-        """)
+        db.execute(SCHEMA["comments"])
         db.execute(
             "INSERT INTO comments(revision, body, anchors) VALUES (?, ?, ?)",
             (revision, text.strip(), json.dumps(keys)),
@@ -455,6 +502,7 @@ class Comment(NamedTuple):
     revision: str
     text: str
     resolved: bool
+    important: bool
 
 
 def edit_comment(number: int, original: str, text: str) -> bool:
@@ -474,6 +522,7 @@ def delete_comment(number: int, original: str) -> bool:
     if type(number) is not int or not 0 < number < 2**63 or not valid_comment(original):
         raise ValueError
     with closing(sqlite3.connect(review_path())) as db, db:
+        db.execute("PRAGMA foreign_keys = ON")
         return db.execute(
             "DELETE FROM comments WHERE id = ? AND body = ?", (number, original)
         ).rowcount == 1
@@ -491,19 +540,36 @@ def resolve_comment(number: int, resolved: bool) -> bool:
 class CommentIndex(NamedTuple):
     anchors: dict[Key, list[Comment]]
     local_bases: dict[str, set[str]]
+    saved: dict[int, dict]
 
 
 def comment_index(path: Path) -> CommentIndex:
-    index = CommentIndex({}, {})
+    index = CommentIndex({}, {}, {})
     if not path.exists():
         return index
     with closing(sqlite3.connect(path)) as db:
         if not db.execute("SELECT 1 FROM sqlite_master WHERE name='comments'").fetchone():
             return index
+        stars = {}
+        if db.execute("SELECT 1 FROM sqlite_master WHERE name='important_comments'").fetchone():
+            stars = {
+                number: (name, ranges, revision)
+                for number, name, ranges, revision in db.execute(
+                    "SELECT comment_id, path, ranges, revision FROM important_comments"
+                )
+            }
+        prefix = repository_prefix() if stars else ""
         for number, rev, text, anchors, resolved in db.execute(
             "SELECT id, revision, body, anchors, resolved FROM comments ORDER BY id"
         ):
-            comment = Comment(number, rev, text, bool(resolved))
+            comment = Comment(number, rev, text, bool(resolved), number in stars)
+            if comment.important:
+                name, ranges, revision = stars[number]
+                if name.startswith(prefix):
+                    index.saved[number] = {
+                        **comment._asdict(), "file": name.removeprefix(prefix),
+                        "ranges": [], "savedRanges": json.loads(ranges), "savedRevision": revision,
+                    }
             for sha, path_name, line in json.loads(anchors):
                 index.anchors.setdefault((sha, path_name, line), []).append(comment)
                 if sha.startswith("local:"):
@@ -551,6 +617,46 @@ def file_comments(index: CommentIndex, data: Blame, name: str, tip: str) -> list
     ]
 
 
+def repository_prefix() -> str:
+    return git("rev-parse", "--show-prefix").decode(errors="replace").removesuffix("\n")
+
+
+def set_important(state: View, body: dict) -> bool:
+    number, important = body["id"], body["important"]
+    if type(number) is not int or not 0 < number < 2**63 or type(important) is not bool:
+        raise ValueError
+    path = review_path()
+    if not important:
+        with closing(sqlite3.connect(path)) as db, db:
+            return db.execute(
+                "DELETE FROM important_comments WHERE comment_id = ?", (number,)
+            ).rowcount == 1
+
+    # Save a fallback location only. Live blame matches always take precedence.
+    name = body["file"]
+    if not isinstance(name, str) or name not in state.names or body.get("version") != state.version:
+        return False
+    if isinstance(state, Snapshot) and file_stamp(name) != state.stamps[name]:
+        return False
+    data = view_source(state, name)
+    if isinstance(data, str):
+        return False
+    revision = state.version if isinstance(state, Revision) else ""
+    tip = revision or state.head.decode().strip()
+    matches = file_comments(comment_index(path), data, name, tip)
+    match = next((item for item in matches if item["id"] == number), None)
+    if not match:
+        return False
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("PRAGMA foreign_keys = ON")
+        db.execute(SCHEMA["important_comments"])
+        db.execute(
+            "INSERT OR IGNORE INTO important_comments VALUES (?, ?, ?, ?)",
+            (number, repository_prefix() + name, json.dumps(match["ranges"]), revision),
+        )
+    return True
+
+
 type CommitCounts = dict[str, dict[str, tuple[int, int]]]
 
 
@@ -593,6 +699,9 @@ def tree_counts(
                 n, length = counts.get(parent + "/", (0, 0))
                 counts[parent + "/"] = n + unread, length + total
                 parent = parent.rpartition("/")[0]
+        if index and index.saved and comments is not None:
+            live = {comment["id"] for comment in comments}
+            comments.extend(item for number, item in index.saved.items() if number not in live)
         return counts
 
 
@@ -756,15 +865,22 @@ def page(selected: str | None, state: View | None = None) -> str:
     elif selected not in names:
         raise FileNotFoundError
     marks = review_version()
-    content, total, count = (
-        source(selected, state)
-        if selected
-        else ("<p>No tracked files here.</p>", 0, 0)
-    )
+    warning = schema_warning(review_path())
+    try:
+        content, total, count = (
+            source(selected, state)
+            if selected
+            else ("<p>No tracked files here.</p>", 0, 0)
+        )
+    except sqlite3.Error:
+        if not warning:
+            raise
+        content, total, count = "<p>Could not read review marks.</p>", None, 0
     parent, _, leaf = selected.rpartition("/")
     return PAGE.substitute(
         version=state.version,
         marks=marks,
+        schema_alert=f'<div id="schema-alert" role="alert">{escape(warning)}</div>' if warning else "",
         root=escape(Path.cwd().name),
         branch=revision[:8] if isinstance(state, Revision) else escape(state.branch or "Detached HEAD"),
         revision=revision,
@@ -829,6 +945,9 @@ class ReviewServer(ThreadingHTTPServer):
     state: Snapshot
 
     def run(self) -> None:
+        path = review_path()
+        if warning := schema_warning(path):
+            print(f"Warning: {warning}\nDatabase: {path}", file=sys.stderr)
         with closing(updates()) as events:
             self.state = next(events)
             worker = Thread(target=self.serve_forever)
@@ -855,7 +974,7 @@ class Handler(BaseHTTPRequestHandler):
         return self.headers.get("Host") in {f"127.0.0.1:{port}", f"localhost:{port}"}
 
     def do_POST(self) -> None:
-        if self.path not in ("/review", "/comments", "/comments/status", "/comments/edit", "/comments/delete"):
+        if self.path not in ("/review", "/comments", "/comments/status", "/comments/edit", "/comments/delete", "/comments/important"):
             self.send_error(404)
             return
         if (
@@ -882,6 +1001,8 @@ class Handler(BaseHTTPRequestHandler):
             if self.path.startswith("/comments"):
                 if self.path == "/comments/status":
                     saved = resolve_comment(body["id"], body["resolved"])
+                elif self.path == "/comments/important":
+                    saved = set_important(state, body)
                 elif self.path == "/comments/delete":
                     saved = delete_comment(body["id"], body["original"])
                 elif self.path == "/comments/edit":
@@ -958,7 +1079,7 @@ class Handler(BaseHTTPRequestHandler):
                     by_commit: CommitCounts = {}
                     comments = []
                     counts = tree_counts(state, by_commit=by_commit, comments=comments)
-                    prefix = git("rev-parse", "--show-prefix").decode(errors="replace").removesuffix("\n")
+                    prefix = repository_prefix()
                     mime, body = "application/json", json.dumps(
                         {"counts": counts, "byCommit": by_commit,
                          "comments": comments, "prefix": prefix}

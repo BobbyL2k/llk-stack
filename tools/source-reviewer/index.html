@@ -81,6 +81,9 @@
         <option value="file">Current file</option>
         <option value="revision">Written at this commit</option>
       </select>
+      <label class="important-filter">
+        <input type="checkbox" id="show-important" checked>Show important outside scope
+      </label>
       <div class="comment-actions">
         <span id="selected-count"></span>
         <button id="select-all">All</button>
@@ -94,6 +97,7 @@
     </div>
   </aside>
   <main>
+    $schema_alert
     <section>
       <div class="path"><span>$parent</span><strong>$leaf</strong></div>
       <span class="total">$total</span>

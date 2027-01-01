@@ -1,6 +1,7 @@
 """Exercise the reviewer with a real, disposable Git history."""
 
 import os
+import sqlite3
 import subprocess
 import unittest
 from contextlib import chdir, closing
@@ -30,6 +31,44 @@ class ReviewerTest(unittest.TestCase):
     def commit(self, subject: str):
         self.git("add", "--", str(self.path))
         self.git("commit", "-qm", subject)
+
+    def test_schema_check_accepts_lazy_creation_and_current_tables(self):
+        path = server.review_path()
+        self.assertEqual(server.schema_warning(path), "")
+        self.assertFalse(path.exists())
+        self.assertTrue(self.add_note(server.snapshot()))
+        self.assertEqual(server.schema_warning(path), "")
+        server.set_read(path, [], True)
+        self.assertEqual(server.schema_warning(path), "")
+        self.assertNotIn('id="schema-alert"', server.page(None))
+
+    def test_schema_check_warns_without_migrating_legacy_comments(self):
+        path = server.review_path()
+        with closing(sqlite3.connect(path)) as db:
+            db.execute(server.SCHEMA["comments"].replace(" AUTOINCREMENT", ""))
+        original = path.read_bytes()
+        self.assertIn("mismatch in comments", server.schema_warning(path))
+        self.assertIn('id="schema-alert"', server.page(None))
+        self.assertEqual(path.read_bytes(), original)
+
+    def test_schema_warning_survives_unreadable_marks_and_escapes_names(self):
+        path = server.review_path()
+        with closing(sqlite3.connect(path)) as db:
+            db.execute("CREATE TABLE marks (old_key TEXT)")
+            db.execute('CREATE TABLE "<extra>" (id INTEGER)')
+        html = server.page(None)
+        self.assertIn("schema mismatch in &lt;extra&gt;, marks", html)
+        self.assertNotIn("<extra>", html)
+
+    def test_schema_check_ignores_layout_but_detects_changed_keys(self):
+        path = server.review_path()
+        with closing(sqlite3.connect(path)) as db:
+            sql = " ".join(server.SCHEMA["marks"].lower().split())
+            db.execute(sql.replace("marks", '"marks"'))
+            self.assertEqual(server.schema_warning(path), "")
+            db.execute("DROP TABLE marks")
+            db.execute(sql.replace("primary key (sha, path, line)", "primary key (sha, line)"))
+        self.assertIn("mismatch in marks", server.schema_warning(path))
 
     def test_only_lines_still_attributed_to_ai_are_marked(self):
         self.path.write_text("x = 1\ny = 20\nz = 30\n")
@@ -184,6 +223,51 @@ class ReviewerTest(unittest.TestCase):
         renamed.write_text("entirely replaced\n")
         self.assertEqual(self.notes(), [])
         self.assertEqual(len(self.notes(old)), 2)
+
+    def test_important_comment_uses_saved_location_only_without_survivors(self):
+        state = server.snapshot()
+        sha = state.head.decode().strip()
+        view = server.revision_view(Path.cwd(), state.head, sha)
+        self.assertTrue(self.add_note(view, 1, 2))
+        self.assertTrue(self.add_note(view, 3, 3))
+        number = self.notes()[0]["id"]
+        flag = {"id": number, "file": str(self.path), "version": sha, "important": True}
+        self.assertTrue(server.set_important(view, flag))
+        self.assertEqual(server.schema_warning(server.review_path()), "")
+        self.path.write_text("inserted\nx = 1\n")
+        live, = self.notes()
+        self.assertTrue(live["important"])
+        self.assertEqual(live["ranges"], [[2, 2]])
+        self.assertNotIn("savedRanges", live)
+        self.path.unlink()
+        saved, = self.notes()
+        self.assertEqual(saved["ranges"], [])
+        self.assertEqual(saved["savedRanges"], [[1, 2]])
+        self.assertEqual(saved["savedRevision"], sha)
+        self.assertEqual(len(self.notes(view)), 2)
+        self.assertTrue(server.resolve_comment(number, True))
+        self.assertTrue(self.notes()[0]["resolved"])
+        self.assertTrue(server.set_important(server.snapshot(), {"id": number, "important": False}))
+        self.assertEqual(self.notes(), [])
+        self.assertFalse(self.notes(view)[0]["important"])
+
+    def test_stars_respect_launch_directory_and_are_deleted_with_comments(self):
+        state = server.snapshot()
+        self.assertTrue(self.add_note(state))
+        note, = self.notes()
+        flag = {"id": note["id"], "file": str(self.path), "version": state.version, "important": True}
+        self.assertFalse(server.set_important(state, {**flag, "file": "../outside"}))
+        self.assertFalse(server.set_important(state, {**flag, "version": "stale"}))
+        self.assertTrue(server.set_important(state, flag))
+        self.path.unlink()
+        with chdir("src"):
+            self.assertEqual(self.notes()[0]["file"], self.path.name)
+        Path("elsewhere").mkdir()
+        with chdir("elsewhere"):
+            self.assertEqual(self.notes(), [])
+        self.assertTrue(server.delete_comment(note["id"], note["text"]))
+        with closing(sqlite3.connect(server.review_path())) as db:
+            self.assertEqual(db.execute("SELECT * FROM important_comments").fetchall(), [])
 
     def test_local_comments_do_not_attach_to_replacement_at_same_position(self):
         self.path.write_text("x = 1\nlocal\nz = 3\n")

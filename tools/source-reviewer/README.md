@@ -84,15 +84,21 @@ uv run ../../tools/source-reviewer/server.py
   In a historical view, **Written at this commit** limits the list to
   comments created while browsing that revision. A location links to the
   first surviving line.
-- Each scope starts with pending comments selected. Use checkboxes or
-  **All** and **None** to change the selection. **Resolve** excludes a
+- Click **☆** to mark a comment important. **Show important outside scope**
+  is on by default and remembers your preference. It adds a separate group for
+  starred comments outside the selected scope, including those whose lines are
+  gone. In-scope comments always appear normally. If no lines survive, the
+  saved path and line numbers are labeled as they were when starred.
+- Pending comments in scope start selected. Outside comments start unchecked.
+  Selecting **All** includes visible pending comments from both groups.
+  **None** clears the selection. **Resolve** excludes a
   comment from export and **Reopen** makes it pending again.
 - **Export** opens a preview with repository-relative paths, line numbers
   and the selected comments. **Copy** puts it on the clipboard. Historical
   exports identify the commit because line numbers can differ locally.
 
 Comments follow Git blame origins across edits and renames. A partially
-replaced range shows only its remaining lines. A comment with no surviving
+replaced range shows only its remaining lines. An unstarred comment with no surviving
 lines is hidden until you browse a version where they exist. Uncommitted
 lines use a text fingerprint, file path and occurrence number in the same
 worktree. Matching repeated local lines is approximate, especially if the
@@ -112,6 +118,17 @@ and original line number from Git blame. The path distinguishes lines in
 different files changed by the same commit. A mark follows a line through
 insertions and renames when Git preserves its origin. A rewritten commit
 with a new SHA gets a fresh review. The overlay stores comment text and line identities, without copying the source.
+
+## Database schema checks
+
+On startup and when loading a file, the reviewer checks existing table
+definitions against `SCHEMA` in `server.py`. A missing database or a table
+that has not yet been used is normal. A mismatch produces a terminal warning
+at startup and a banner in the reviewer. The check opens SQLite read-only.
+
+The reviewer does not migrate existing tables. If warned, back up the database
+and use the current definitions for a one-off migration. Verify the existing
+records and reload the page to confirm that the warning has cleared.
 
 ## Refresh and caching
 
