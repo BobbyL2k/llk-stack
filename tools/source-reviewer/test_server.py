@@ -10,10 +10,12 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from xml.etree import ElementTree
 
+import decisions
 import server
+import worklist
 
 
-class ReviewerTest(unittest.TestCase):
+class RepositoryTestCase(unittest.TestCase):
     def setUp(self):
         self.enterContext(chdir(self.enterContext(TemporaryDirectory())))
         self.git("init", "-q")
@@ -32,6 +34,8 @@ class ReviewerTest(unittest.TestCase):
         self.git("add", "--", str(self.path))
         self.git("commit", "-qm", subject)
 
+
+class ReviewerTest(RepositoryTestCase):
     def test_schema_check_accepts_lazy_creation_and_current_tables(self):
         path = server.review_path()
         self.assertEqual(server.schema_warning(path), "")
@@ -96,7 +100,9 @@ class ReviewerTest(unittest.TestCase):
         self.assertEqual(details["parents"], base.decode().strip())
         self.assertEqual(details["author"], "Tester <tester@example.org>")
         self.assertEqual(details["committer"], details["author"])
-        self.assertEqual(server.commit_details(head, details["parents"])["parents"], "")
+        parents = details["parents"]
+        assert isinstance(parents, str)
+        self.assertEqual(server.commit_details(head, parents)["parents"], "")
         for invalid in (sha, "HEAD", "--all", ""):
             with self.assertRaises(FileNotFoundError):
                 server.commit_details(base, invalid)
@@ -137,13 +143,15 @@ class ReviewerTest(unittest.TestCase):
             view = server.revision_view(Path.cwd(), head, sha)
             name = self.path.name
             self.assertEqual(list(view.names), [name])
-            self.assertEqual(server.view_source(view, name).text, "x = 42\ny = 2\nz = 3")
+            data = server.view_source(view, name)
+            assert isinstance(data, server.Blame)
+            self.assertEqual(data.text, "x = 42\ny = 2\nz = 3")
             html = server.page(name, view)
             self.assertIn(f'&amp;rev={sha}', html)
             self.assertIn('id="working"', html)
             self.assertIn('class="line ai"', html)
             self.assertEqual(server.tree_counts(view)[name], (1, 3))
-            key = list(server.view_source(view, name).origins[0].key)
+            key = list(data.origins[0].key)
             self.assertTrue(server.mark(name, 1, key, True, [1, 2], sha, view))
             self.assertEqual(server.tree_counts(view)[name], (0, 3))
             with self.assertRaises(FileNotFoundError):
@@ -204,6 +212,136 @@ class ReviewerTest(unittest.TestCase):
         missing = []
         server.tree_counts(state, missing=missing)
         return missing
+
+    def test_star_disappeared_comment_without_a_live_file(self):
+        view = server.snapshot()
+        self.assertTrue(self.add_note(view, 1, 2))
+        flag = {"id": 1, "important": True, "missing": True, "version": view.version}
+        self.assertFalse(server.set_important(view, flag))
+        self.path.unlink()
+        state = server.snapshot()
+        self.assertFalse(server.set_important(state, flag))
+        flag["version"] = state.version
+        self.assertTrue(server.set_important(state, flag))
+        note, = self.notes()
+        self.assertTrue(self.missing_notes()[0]["important"])
+        self.assertEqual(note["file"], str(self.path))
+        self.assertEqual(note["savedRanges"], [[1, 2]])
+        self.assertEqual(note["savedRevision"], view.head.decode().strip())
+        self.assertTrue(server.set_important(state, {"id": 1, "important": False}))
+        self.assertFalse(self.notes())
+        self.assertFalse(self.missing_notes()[0]["important"])
+
+    def test_star_unrecoverable_local_comment_does_not_invent_a_line_number(self):
+        self.path.write_text("temporary\n")
+        self.assertTrue(self.add_note(server.snapshot()))
+        self.path.write_text("other\n")
+        state = server.snapshot()
+        self.assertTrue(server.set_important(state, {
+            "id": 1, "important": True, "missing": True, "version": state.version,
+        }))
+        note, = self.notes()
+        self.assertEqual(note["savedRanges"], [])
+        self.assertEqual(note["savedRevision"], "")
+
+    def test_link_across_files_then_replace_preserves_original_evidence(self):
+        self.assertTrue(self.add_note(server.snapshot(), 2, 2))
+        self.path.write_text("x = 1\nreplacement\nz = 3\n")
+        other = Path("README.md")
+        other.write_text("new line\nanother\n")
+        self.git("add", str(other))
+        self.commit("rewrite y")
+        state = server.snapshot()
+        self.assertTrue(server.set_important(state, {
+            "id": 1, "important": True, "missing": True, "version": state.version,
+        }))
+        original = server.comment_context(state, 1)
+        link = {
+            "id": 1, "file": str(self.path), "mode": "add", "first": 2, "last": 3,
+            "original": "Check this", "version": state.version,
+            "link_version": self.notes()[0]["link_version"],
+        }
+        self.assertTrue(server.link_comment(state, link))
+        self.assertFalse(self.missing_notes())
+        self.assertFalse(server.link_comment(state, {**link, "mode": "replace"}))
+        link.update(file=str(other), first=1, last=2, link_version=self.notes()[0]["link_version"])
+        self.assertTrue(server.link_comment(state, link))
+        self.assertEqual(
+            {n["file"]: n["ranges"] for n in self.notes()},
+            {str(self.path): [[2, 3]], str(other): [[1, 2]]},
+        )
+        link.update(link_version=self.notes()[0]["link_version"])
+        self.assertTrue(server.link_comment(state, link))  # Duplicate selections coalesce.
+        self.assertTrue(server.link_comment(state, {**link, "mode": "replace", "last": 1}))
+        note, = self.notes()
+        self.assertTrue(note["relinked"])
+        self.assertEqual(note["ranges"], [[1, 1]])
+        self.assertEqual(note["file"], str(other))
+        self.assertEqual(server.comment_context(state, 1, original=True), original)
+        self.assertEqual(server.comment_context(state, 1)[0]["file"], str(other))
+        self.assertEqual(server.schema_warning(server.review_path()), "")
+        other.unlink()
+        self.assertEqual(self.missing_notes()[0]["files"], [str(other)])
+        self.assertEqual(self.notes()[0]["savedRanges"], [[1, 1]])
+        self.assertTrue(server.delete_comment(1, "Check this"))
+        with closing(sqlite3.connect(server.review_path())) as db:
+            self.assertEqual(db.execute("SELECT * FROM comment_links").fetchall(), [])
+
+    def test_link_requires_current_source_and_pending_important_comment(self):
+        state = server.snapshot()
+        self.assertTrue(self.add_note(state))
+        link = {
+            "id": 1, "file": str(self.path), "mode": "add", "first": 2, "last": 2,
+            "original": "Check this", "version": state.version,
+            "link_version": self.notes()[0]["link_version"],
+        }
+        self.assertFalse(server.link_comment(state, link))
+        self.assertTrue(server.set_important(state, {**link, "important": True}))
+        self.assertTrue(server.resolve_comment(1, True))
+        self.assertFalse(server.link_comment(state, link))
+        self.assertTrue(server.resolve_comment(1, False))
+        for invalid in ({"version": "old"}, {"original": "old"}, {"last": 99}, {"file": "../bad"},
+                        {"link_version": "stale"}):
+            self.assertFalse(server.link_comment(state, {**link, **invalid}))
+        with closing(sqlite3.connect(server.review_path())) as db:
+            self.assertFalse(decisions.exists(db, "comment_links"))
+        self.path.write_text("x = 1\nother local line\n")
+        self.assertFalse(server.link_comment(state, link))
+        local = server.snapshot()
+        self.assertTrue(server.link_comment(local, {**link, "version": local.version}))
+        self.assertEqual(self.notes()[0]["ranges"], [[1, 2]])
+        self.path.write_text("x = 1\ncompletely different\n")
+        self.assertEqual(self.notes()[0]["ranges"], [[1, 1]])
+
+    def test_subtree_cannot_drop_links_outside_its_scope(self):
+        Path("root.txt").write_text("root\n")
+        self.git("add", "root.txt")
+        self.git("commit", "-qm", "document")
+        state = server.snapshot()
+        self.assertTrue(self.add_note(state))
+        self.assertTrue(server.set_important(state, {
+            "id": 1, "important": True, "file": str(self.path), "version": state.version,
+        }))
+        link = {
+            "id": 1, "file": "root.txt", "mode": "add", "first": 1, "last": 1,
+            "original": "Check this", "version": state.version,
+            "link_version": self.notes()[0]["link_version"],
+        }
+        self.assertTrue(server.link_comment(state, link))
+        with chdir("src"):
+            subtree = server.snapshot()
+            link.update(file=self.path.name, mode="replace", version=subtree.version,
+                        link_version=self.notes()[0]["link_version"])
+            with self.assertRaises(decisions.Conflict):
+                server.link_comment(subtree, link)
+        self.assertEqual(len(self.notes()), 2)
+        self.path.unlink()
+        with chdir("src"):
+            saved, = self.notes()
+            self.assertEqual(saved["file"], self.path.name)
+            self.assertEqual(saved["savedRanges"], [])
+            self.assertTrue(saved["important"])
+            self.assertTrue(self.missing_notes()[0]["important"])
 
     def test_only_fully_replaced_comments_need_verification(self):
         state = server.snapshot()
@@ -493,8 +631,7 @@ class ReviewerTest(unittest.TestCase):
         self.assertTrue(server.resolve_comment(note["id"], False))
         self.assertFalse(self.notes()[0]["resolved"])
         self.assertFalse(server.resolve_comment(999, True))
-        with self.assertRaises(ValueError):
-            server.resolve_comment(note["id"], "false")
+        self.assertRaises(ValueError, server.resolve_comment, note["id"], "false")
 
     def test_edit_and_delete_preserve_origins_and_reject_stale_text(self):
         state = server.snapshot()
@@ -503,8 +640,7 @@ class ReviewerTest(unittest.TestCase):
         number = note["id"]
         self.assertTrue(server.resolve_comment(number, True))
         for invalid in ("  ", "x" * 8001, None):
-            with self.assertRaises(ValueError):
-                server.edit_comment(number, note["text"], invalid)
+            self.assertRaises(ValueError, server.edit_comment, number, note["text"], invalid)
         updated = "New comment\n<details>"
         self.assertTrue(server.edit_comment(number, note["text"], updated))
         self.assertFalse(server.edit_comment(number, note["text"], "stale"))
@@ -551,7 +687,9 @@ class ReviewerTest(unittest.TestCase):
         self.assertEqual((svg.get("width"), svg.get("height")), ("136", "60"))
         nodes = svg.findall("circle")
         self.assertEqual(len(nodes), 4)
-        self.assertEqual(svg.find("path").get("d").count("M"), 4)
+        path = svg.find("path")
+        assert path is not None
+        self.assertEqual(path.attrib["d"].count("M"), 4)
         self.assertEqual(len({node.get("cy") for node in nodes}), 2)
         self.assertIn(f'id="commit-{ai}" class="ai-commit"', graph)
         self.assertIn(f'id="commit-{base}" class="other-commit"', graph)
@@ -822,6 +960,336 @@ class ReviewerTest(unittest.TestCase):
         self.path.write_text("replacement\n")
         self.assertFalse(server.mark(name, 1, key, True, state=state))
         self.assertFalse(server.review_path().exists())
+
+
+class SectionTest(unittest.TestCase):
+    def test_sections_cover_every_target_exactly_once_even_with_syntax_errors(self):
+        for name, line in [
+            ("app.py", "def broken("), ("tests/example.spec.ts", "export function start() {"),
+            ("README.md", "# My title"), ("test.txt", ""), ("theme.css", "h1 {"),
+        ]:
+            targets = [n for n in range(1, 301) if n % 8 and not 100 <= n < 150]
+            text = "\n".join(line if n % 5 == 0 else "" for n in range(1, 301))
+            with self.subTest(name=name):
+                sections = worklist.sections(name, text, targets)
+                actual = []
+                for first, last, _, _ in sections:
+                    self.assertLess(last - first, worklist.MAX_SPAN)
+                    self.assertFalse(first < 100 and last >= 150)
+                    actual.extend(n for n in targets if first <= n <= last)
+                self.assertEqual(actual, targets)
+
+    def test_python_section_respects_decorators_and_multiline_statements(self):
+        text = (
+            "class Greeter:\n    @staticmethod\n    def hello():\n"
+            + "        call()\n" * 16
+            + "        return (\n" + "            'Hi'\n" * 8 + "        )\n"
+        )
+        numbers = list(range(2, len(text.splitlines()) + 1))
+        first, second = worklist.sections("example.py", text, numbers)
+        self.assertEqual(first, (2, 19, "Greeter.hello", "hello"))
+        self.assertEqual((second.first, second.symbol), (20, "hello"))
+
+    def test_pack_keeps_mixed_origins_and_splits_runs_at_review_boundaries(self):
+        targets = {1: ("a", "f", 3), 2: ("a", "f", 4), 4: ("b", "f", 1), 5: ("b", "f", 2)}
+        data = server.Blame("a\nb\nc\nd\ne", [])
+        item, = worklist.pack("a.py", data, targets, {targets[1]})
+        self.assertEqual(item["runs"], [
+            [1, 1, "a", True], [2, 2, "a", False], [4, 5, "b", False],
+        ])
+        moved = {n + 1: key for n, key in targets.items()}
+        shifted, = worklist.pack("b.py", server.Blame("new\n" + data.text, []), moved, set())
+        self.assertEqual(item["id"], shifted["id"])
+        deleted, = worklist.pack("a.py", data, targets, set(), removed_by="a")
+        self.assertNotEqual(item["id"], deleted["id"])
+
+    def test_file_categories_include_common_test_names(self):
+        for path, kind in [
+            ("test/new.py", "Tests"), ("x.test.js", "Tests"), ("test_unit.py", "Tests"),
+            ("app_test.go", "Tests"), ("server.py", "Source"), ("README", "Docs"),
+            ("guide.md", "Docs"), ("pyproject.toml", "Config"),
+        ]:
+            self.assertEqual(worklist.category(path), kind)
+
+    def test_unified_excerpts_distinguish_context_and_omissions(self):
+        changes = worklist.hunks(b"@@ -2 +2 @@\n-one\n+@@ -1 +2 @@\n@@ -4,2 +3,0 @@\n")
+        self.assertEqual(changes, [(2, 1, 2, 1), (4, 2, 3, 0)])
+        rows = worklist.patch_rows(changes, list("abcdefg"), list("aXcfg"), {4}, True)
+        self.assertEqual([r[3] for r in rows if r[0] == " "], ["c", "f", "g"])
+        self.assertEqual([r for r in rows if r[-1]], [["-", 4, None, "d", True]])
+        rows = worklist.patch_rows([worklist.Hunk(0, 0, 1, 120)], [], [""] * 120, {64}, False)
+        self.assertEqual(sum(r[0] == "…" for r in rows), 2)
+        self.assertEqual([r[2] for r in rows if r[-1]], [64])
+
+
+class QueueTest(RepositoryTestCase):
+    def head(self):
+        return server.git("rev-parse", "HEAD").decode().strip()
+
+    def view(self, revision=None):
+        head = server.git("rev-parse", "HEAD")
+        return server.revision_view(Path.cwd(), head, revision or head.decode().strip())
+
+    def decide(self, state, ranges, **fields):
+        return server.decision(state, {
+            "file": str(self.path), "version": state.version, "head": state.head.decode().strip(),
+            "ranges": ranges, "read": True, **fields,
+        })
+
+    def queue(self, lane="live"):
+        return server.queue_data(server.snapshot(), lane)
+
+    def test_live_review_is_pinned_to_committed_code(self):
+        self.path.write_text("x = 1\ny = 42\nz = 3\n")
+        self.commit("[AI] update y")
+        sha = self.head()
+        self.path.write_text("x = 1\ny = 99\nz = 3\n")
+        self.git("add", "--", str(self.path))
+        self.path.write_text("local changes\n")
+        index = server.git("ls-files", "--stage")
+        item, = self.queue()["items"]
+        self.assertEqual(item["runs"], [[2, 2, sha, False]])
+        doc = server.document_data(self.view(), str(self.path), "")
+        self.assertEqual((doc["pending"], doc["total"]), (1, 3))
+        self.assertIn("42", doc["html"])
+        self.decide(self.view(), [[2, 2]])
+        self.assertEqual(self.queue()["items"][0]["runs"], [[2, 2, sha, True]])
+        self.assertEqual(self.path.read_text(), "local changes\n")
+        self.assertEqual(self.head(), sha)
+        self.assertEqual(server.git("ls-files", "--stage"), index)
+
+    def test_human_replacements_retire_work_without_erasing_marks(self):
+        self.path.write_text("a\nb\nc\n")
+        self.commit("[AI] replace all")
+        sha = self.head()
+        self.decide(self.view(), [[1, 2]])
+        self.path.write_text("a\nedited\nc\n")
+        self.commit("manual change")
+        item, = self.queue()["items"]
+        self.assertEqual(item["runs"], [[1, 1, sha, True], [3, 3, sha, False]])
+        self.assertEqual(len(server.read_marks(server.review_path())), 2)
+        self.assertFalse(self.queue("removed")["items"])
+
+    def test_reject_non_ai_and_invalid_ranges_before_writing_any_marks(self):
+        self.path.write_text("updated\ny = 2\nupdated\n")
+        self.commit("[AI] first and last")
+        view = self.view()
+        for invalid in [
+            [], [[0, 1]], [[1, 4]], [[3, 1]], [[1, True]], [[1, 1.0]], [[1]],
+            [[1, 2]], [[1, 1], [1, 1]], [[3, 3], [1, 1]], [[1, 1], [2, 2]],
+        ]:
+            with self.subTest(ranges=invalid), self.assertRaises(ValueError):
+                self.decide(view, invalid)
+        with self.assertRaises(decisions.Conflict):
+            self.decide(view, [[1, 1]], version="old")
+        with self.assertRaises(decisions.Conflict):
+            self.decide(view, [[1, 1]], file="../demo.py")
+        self.assertFalse(server.review_path().exists())
+        self.decide(view, [[1, 1], [3, 3]])
+        self.assertEqual(len(server.read_marks(server.review_path())), 2)
+
+    def test_stale_blame_and_advanced_branch_are_rejected_before_watcher_runs(self):
+        self.path.write_text("new\n")
+        self.commit("[AI] new")
+        view, working = self.view(), server.snapshot()
+        self.path.write_text("changed\n")
+        with self.assertRaises(decisions.Conflict):
+            self.decide(working, [[1, 1]])
+        self.commit("manual edit")
+        with self.assertRaises(decisions.Conflict):
+            self.decide(view, [[1, 1]])
+        self.assertFalse(server.review_path().exists())
+
+    def test_undo_does_not_erase_older_marks_or_comments(self):
+        self.path.write_text("a\nb\nc\n")
+        self.commit("[AI] add")
+        view, path = self.view(), server.review_path()
+        old = (self.head(), str(self.path), 1)
+        server.set_read(path, [old], True)
+        self.assertTrue(server.add_comment(view, {
+            "file": str(self.path), "first": 1, "last": 2, "version": view.version, "text": "Keep",
+        }))
+        self.assertIsNone(self.queue()["activity"]["undo"])
+        before = server.comment_index(path)
+        action = self.decide(view, [[2, 3]])
+        status = self.queue()["activity"]
+        self.assertEqual((status["undo"]["id"], sum(status["days"].values())), (action, 2))
+        self.assertEqual(server.schema_warning(path), "")
+        with self.assertRaises(decisions.Conflict):
+            decisions.undo(path, "unrelated workspace", action)
+        self.assertEqual(decisions.undo(path, server.workspace_id(), action)["size"], 2)
+        self.assertEqual(server.read_marks(path), {old})
+        self.assertEqual(server.comment_index(path), before)
+        self.assertEqual(sum(self.queue()["activity"]["days"].values()), 0)
+        self.assertIsNone(self.queue()["activity"]["undo"])
+
+    def test_conflicting_marks_rollback_the_entire_action_and_stale_undo(self):
+        self.path.write_text("a\nb\nc\n")
+        self.commit("[AI] add")
+        view, path = self.view(), server.review_path()
+        first = self.decide(view, [[2, 2]])
+        with self.assertRaises(decisions.Conflict):
+            self.decide(view, [[1, 3]])
+        self.assertEqual(server.read_marks(path), {(self.head(), str(self.path), 2)})
+        second = self.decide(view, [[2, 2]], read=False)
+        self.assertFalse(server.read_marks(path))
+        with self.assertRaises(decisions.Conflict):
+            decisions.undo(path, server.workspace_id(), first)
+        decisions.undo(path, server.workspace_id(), second)
+        self.assertEqual(len(server.read_marks(path)), 1)
+        decisions.undo(path, server.workspace_id(), first)
+        with self.assertRaises(decisions.Conflict):
+            decisions.undo(path, server.workspace_id(), second)
+        self.assertFalse(server.read_marks(path))
+
+    def test_schema_mismatch_leaves_overlay_untouched(self):
+        path = server.review_path()
+        with closing(sqlite3.connect(path)) as db:
+            db.execute("CREATE TABLE review_actions (unrelated TEXT)")
+        before = path.read_bytes()
+        self.assertIn("mismatch in review_actions", self.queue()["warning"])
+        self.assertEqual(path.read_bytes(), before)
+
+    def test_removals_use_the_parent_and_do_not_mark_live_origins_reviewed(self):
+        name = str(self.path)
+        self.path.write_text("one\ntwo\nthree\nfour\nfive\n")
+        self.commit("[AI] create")
+        parent = self.head()
+        self.path.write_text("ONE\ntwo\nfour\nfive\n")
+        self.commit("[AI] replace first and drop third")
+        sha = self.head()
+        item, = self.queue("removed")["items"]
+        self.assertEqual((item["rev"], item["runs"]), (parent, [[3, 3, sha, False]]))
+        before = self.view(parent)
+        self.assertEqual(server.document_data(before, name, sha)["pending"], 1)
+        with self.assertRaises(ValueError):
+            self.decide(before, [[2, 3]], removal=sha)
+        with self.assertRaises(FileNotFoundError):
+            self.decide(self.view(), [[3, 3]], removal=sha)
+        self.decide(before, [[3, 3]], removal=sha)
+        self.assertEqual(decisions.read(server.review_path(), "removed"), {(sha, name, 3)})
+        self.assertEqual(server.document_data(before, name, sha)["pending"], 0)
+        self.assertEqual(server.document_data(before, name, "")["pending"], 5)
+        self.assertEqual(server.document_data(self.view(), name, "")["pending"], 4)
+        self.assertFalse(server.read_marks(server.review_path()))
+        rows = server.original_changes(before, name, "3", sha)[0]["rows"]
+        self.assertEqual([r for r in rows if r[-1]], [["-", 3, None, "three", True]])
+
+    def test_file_deletion_remains_reviewable_after_path_is_reused(self):
+        name, parent = str(self.path), self.head()
+        self.path.unlink()
+        self.commit("[AI] remove file")
+        sha = self.head()
+        self.path.write_text("different\n")
+        self.commit("restore with new content")
+        item, = self.queue("removed")["items"]
+        self.assertEqual((item["rev"], item["newFile"]), (parent, ""))
+        with chdir("src"):
+            before = self.view(parent)
+            runs = self.queue("removed")["items"][0]["runs"]
+            self.assertEqual(runs, [[1, 3, sha, False]])
+            delta, = server.original_changes(before, self.path.name, "2", sha)
+            self.assertEqual(delta["file"], "")
+            self.assertEqual([r[3] for r in delta["rows"] if r[-1]], ["y = 2"])
+            self.decide(before, [[2, 2]], removal=sha, file=self.path.name)
+        self.assertEqual(decisions.read(server.review_path(), "removed"), {(sha, name, 2)})
+        self.assertEqual(self.queue("removed")["items"][0]["runs"][1], [2, 2, sha, True])
+
+    def test_diff_finds_original_lines_across_renames_and_multiple_commits(self):
+        self.path.write_bytes(b"X = 42\ny = 2\nz = 3\n")
+        self.commit("[AI] replace x")
+        sha = self.head()
+        moved = Path("src/other (renamed).py")
+        self.git("mv", str(self.path), str(moved))
+        self.git("commit", "-qm", "rename")
+        moved.write_bytes(b"X = 42\ny = 2\nZ = 5")
+        self.path = moved
+        self.commit("[AI] replace z")
+        first, second = server.original_changes(self.view(), str(moved), "1,2,3")
+        self.assertEqual(first["commit"], sha)
+        self.assertEqual(first["oldFile"], "src/demo #1.py")
+        self.assertEqual([r[3] for r in first["rows"] if r[0] == "-"], ["x = 1"])
+        self.assertEqual([r[3] for r in first["rows"] if r[-1]], ["X = 42"])
+        self.assertEqual(second["commit"], self.head())
+        self.assertEqual([r[3] for r in second["rows"] if r[-1]], ["Z = 5"])
+        moved.write_bytes(b"prefix\n" + moved.read_bytes())
+        self.commit("insert before previous edits")
+        first, second = server.original_changes(self.view(), str(moved), "2,4")
+        self.assertEqual(first["locations"], {1: 2})
+        self.assertEqual(second["locations"], {3: 4})
+
+    def test_new_file_diff_escapes_source_and_preserves_line_numbers(self):
+        name = "brand new.md"
+        Path(name).write_bytes(b"<script>alert()</script>\r\n\r\nlast")
+        self.git("add", name)
+        self.git("commit", "-qm", "[AI] new file")
+        view = self.view()
+        doc = server.document_data(view, name, "")
+        self.assertNotIn("<script>", doc["html"])
+        self.assertEqual((doc["total"], doc["pending"]), (3, 3))
+        patch, = server.original_changes(view, name, "2,3")
+        self.assertFalse(patch["oldFile"])
+        self.assertEqual([r[3] for r in patch["rows"] if r[-1]], ["", "last"])
+        for lines in ("", "0", "2,-1", "4", "1," * 100 + "2"):
+            with self.assertRaises(FileNotFoundError):
+                server.original_changes(view, name, lines)
+
+    def test_references_prioritize_tests_and_respect_directory_and_snapshot(self):
+        phrase = "α[x].*"
+        name = "test_checks #.py"
+        self.path.write_text(phrase)
+        Path("src", name).write_text(f"before\n{phrase}\nafter\n")
+        Path("outside").write_text(phrase)
+        Path("src/link").symlink_to("../outside")
+        self.git("add", "--all")
+        self.git("commit", "-qm", "[AI] examples")
+        Path("src", name).write_text("changed")
+        with chdir("src"):
+            view = self.view()
+            results = server.references(view, phrase, self.path.name)
+            self.assertEqual(results["files"], 2)
+            first, second = results["matches"]
+            self.assertEqual(first["file"], name)
+            self.assertEqual(first["hits"], [[2, 1, ["before", phrase, "after"]]])
+            self.assertEqual(second["file"], self.path.name)
+            self.assertFalse(server.references(view, "αx", "")["matches"])
+            for text in ("", "x\ny", "x\0", "x" * 201):
+                with self.assertRaises(FileNotFoundError):
+                    server.references(view, text, "")
+            with self.assertRaises(FileNotFoundError):
+                server.document_data(view, "../outside", "")
+
+    def test_live_coverage_accounts_for_binary_oversize_and_missing_previews(self):
+        Path("large").write_bytes(b"X" * (server.PREVIEW_LIMIT + 1))
+        Path("asset").write_bytes(b"text\0more")
+        Path("sym").symlink_to("large")
+        self.git("add", "--all")
+        self.git("commit", "-qm", "[AI] binary data")
+        queue = self.queue()
+        self.assertEqual(queue["unavailable"], ["asset", "large"])
+        self.assertEqual(queue["items"], [])
+        with self.assertRaises(FileNotFoundError):
+            self.queue("other")
+        self.git("rm", "-q", "large", "asset", "sym")
+        self.git("commit", "-qm", "[AI] delete unsupported assets")
+        removed = self.queue("removed")
+        self.assertEqual(removed["unavailable"], ["asset", "large"])
+        self.assertEqual(removed["items"], [])
+        self.assertFalse(server.review_path().exists())
+
+    def test_root_commit_and_empty_queue_are_both_valid(self):
+        self.assertEqual(self.queue()["items"], [])
+        self.git("commit", "--amend", "-qm", "[AI] first")
+        queue = self.queue()
+        self.assertEqual(queue["items"][0]["runs"], [[1, 3, self.head(), False]])
+        patch, = server.original_changes(self.view(), str(self.path), "1")
+        self.assertEqual((patch["oldFile"], patch["parent"]), ("", ""))
+        self.assertEqual(self.queue("removed")["items"], [])
+        html = server.page(None, panel="review")
+        self.assertIn('data-panel="review"', html)
+        self.assertIn('data-parents=""', html)
+        self.assertIn('id="itinerary"', html)
+        self.assertNotIn(" style=", html)
 
 
 if __name__ == "__main__":

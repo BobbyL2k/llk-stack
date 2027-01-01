@@ -2,50 +2,127 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  <meta name="color-scheme" content="light dark">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>$leaf · Source Reviewer</title>
+  <script src="/appearance.js" blocking="render"></script>
   <link rel="icon" href="/icon.svg">
   <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/desk.css">
   <script defer src="/review.js"></script>
   <script defer src="/comment-history.js"></script>
   <script defer src="/comments.js"></script>
+  <script defer src="/linking.js"></script>
+  <script defer src="/desk.js"></script>
+  <script defer src="/reading.js"></script>
+  <script defer src="/activity.js"></script>
+  <script defer src="/planner.js"></script>
+  <script defer src="/queues.js"></script>
 </head>
-<body data-revision="$revision" data-version="$version" data-marks="$marks">
+<body data-panel="$panel" data-workspace="$workspace" data-prefix="$prefix" data-head="$head" data-revision="$revision" data-version="$version" data-marks="$marks">
   <svg class="symbols" aria-hidden="true">
     <symbol id="folder" viewBox="0 0 24 24"><path d="M3 6a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
     <symbol id="file" viewBox="0 0 24 24"><path d="M14 3H5v18h14V8zM14 3v6h5M9 13h6m-6 4h4"/></symbol>
     <symbol id="branch-icon" viewBox="0 0 24 24"><circle cx="6" cy="5" r="2.5"/><circle cx="6" cy="19" r="2.5"/><circle cx="18" cy="5" r="2.5"/><path d="M6 8v8m0-1c0-6 12 0 12-7"/></symbol>
     <symbol id="up" viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></symbol>
+    <symbol id="tick" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
+    <symbol id="chat" viewBox="0 0 24 24"><path d="M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-9l-6 4V6a2 2 0 0 1 1-2Z"/><path d="M8 9h9m-9 4h6"/></symbol>
+    <symbol id="layers" viewBox="0 0 24 24"><path d="m3 7 9-5 9 5-9 5zM3 12l9 5 9-5M3 17l9 5 9-5"/></symbol>
+    <symbol id="commit-icon" viewBox="0 0 24 24"><path d="M2 12h5m10 0h5"/><circle cx="12" cy="12" r="5"/></symbol>
+    <symbol id="settings" viewBox="0 0 24 24"><path d="M3 6h4m4 0h10M3 12h10m4 0h4M3 18h4m4 0h10"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="9" cy="18" r="2"/></symbol>
+    <symbol id="pane" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 5v14"/></symbol>
+    <symbol id="back" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></symbol>
+    <symbol id="forward" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+    <symbol id="undo-icon" viewBox="0 0 24 24"><path d="M4 9h10a6 6 0 1 1 0 12h-4M9 4 4 9l5 5"/></symbol>
+    <symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></symbol>
+    <symbol id="magnifier" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></symbol>
+    <symbol id="open" viewBox="0 0 24 24"><path d="M13 4h7v7m0-7L10 14M8 5H5v15h14v-4"/></symbol>
+    <symbol id="cross" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></symbol>
+    <symbol id="code-icon" viewBox="0 0 24 24"><path d="M7 7l-5 5 5 5M17 7l5 5-5 5M14 4l-4 16"/></symbol>
+    <symbol id="key-icon" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h.1M10 9h.1M14 9h.1M18 9h.1M6 12h.1M10 12h.1M14 12h.1M18 12h.1M8 15.5h8"/></symbol>
+    <symbol id="wrap-icon" viewBox="0 0 24 24"><path d="M3 6h18M3 12h14a3 3 0 0 1 0 6h-6m3-3-3 3 3 3M3 18h4"/></symbol>
+    <symbol id="copy-icon" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 5V3H4v13h1"/></symbol>
   </svg>
-  <header>
-    <button id="browse" aria-label="Files" aria-controls="files" aria-keyshortcuts="Control+Shift+E" title="Toggle file browser (Ctrl+Shift+E)"><svg><use href="#folder"/></svg></button>
-    <button id="show-git" aria-label="Git" aria-controls="git" aria-keyshortcuts="Control+Shift+G" title="Toggle Git (Ctrl+Shift+G)"><svg><use href="#branch-icon"/></svg></button>
-    <button id="show-comments" aria-label="Comments" aria-controls="comments" aria-keyshortcuts="Control+Shift+Y" title="Toggle comments (Ctrl+Shift+Y)">
-      <svg viewBox="0 0 24 24"><path d="M4 4h16v12H9l-5 4zM8 8h8M8 12h5"/></svg>
-    </button>
-    <svg class="logo" viewBox="0 0 24 24"><path d="m8 6-6 6 6 6m8-12 6 6-6 6m-6 2 4-16"/></svg>
-    <strong>Source Reviewer</strong>
-    <span class="root">$root</span>
-    <span class="branch">
-      <svg><use href="#branch-icon"/></svg>
-      $branch
-    </span>
-    $working_link
-    <button id="hashes" aria-label="Commit hashes" title="Toggle commit hashes">
-      <svg viewBox="0 0 24 24"><path d="M5 9h16M3 15h16M10 3 6 21M18 3l-4 18"/></svg>
-    </button>
-    <button id="add-comment" aria-label="Add or edit comment" title="Add or edit comment (C)" aria-keyshortcuts="C">
-      <svg viewBox="0 0 24 24"><path d="M4 4h16v12H9l-5 4zM9 10h6m-3-3v6"/></svg>
-    </button>
-    <span hidden id="notice" role="status"></span>
+  <header class="app-bar">
+    <a class="brand" href="/" aria-label="Source Reviewer">
+      <svg class="logo" viewBox="0 0 32 32"><path d="M5 11 16 5l11 6-11 6zM5 16l11 6 11-6M5 21l11 6 11-6"/></svg>
+      <strong>Source Reviewer</strong>
+    </a>
+    <div class="tabs">
+      <button id="show-queue" title="Review queue (Q)" aria-keyshortcuts="Q"><svg><use href="#layers"/></svg><span>Queue</span><small id="queued-count" hidden></small></button>
+      <button id="browse" aria-controls="files" aria-keyshortcuts="Control+Shift+E" title="Browse files (Ctrl+Shift+E)"><svg><use href="#folder"/></svg><span>Files</span></button>
+      <button id="show-git" aria-controls="git" aria-keyshortcuts="Control+Shift+G" title="Browse commits (Ctrl+Shift+G)"><svg><use href="#branch-icon"/></svg><span>Commits</span></button>
+      <button id="show-comments" aria-controls="comments" aria-keyshortcuts="Control+Shift+Y" title="Comments (Ctrl+Shift+Y)"><svg><use href="#chat"/></svg><span>Comments</span><small id="pending-notes" hidden></small></button>
+    </div>
+    <div class="repository">
+      <span class="root">$root</span>
+      <span class="branch"><svg><use href="#branch-icon"/></svg>$branch</span>
+      $working_link
+    </div>
+    <button id="theme" class="icon" title="Switch color theme" aria-label="Dark theme"><svg viewBox="0 0 24 24"><path d="M21 13a9 9 0 0 1-10-10A9 9 0 1 0 21 13Z"/></svg></button>
+    <button id="help" class="icon" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts"><svg><use href="#key-icon"/></svg></button>
   </header>
   <aside id="sidebar">
     <div id="divider" role="separator" aria-orientation="vertical" aria-label="Sidebar width"
-         aria-controls="sidebar" aria-valuemin="180" tabindex="0" title="Drag or use arrow keys to resize"></div>
-    <div id="files">
+         aria-controls="sidebar" aria-valuemin="235" tabindex="0" title="Drag or use arrow keys to resize"></div>
+    <div id="queue" hidden>
+      <div class="queue-top">
+        <div class="row"><h2>Review queue</h2><button id="plan" class="bordered" title="Plan a batch (P)" aria-keyshortcuts="P"><svg><use href="#settings"/></svg>Plan</button></div>
+        <div class="queue-switch">
+          <select id="auto-selector" aria-label="Switch review queue"></select>
+          <button class="new-queue" title="Create a file queue">+ New</button>
+        </div>
+        <div id="lanes" class="segments" role="group" aria-label="Review queue">
+          <button data-lane="live" aria-pressed="true" title="Surviving unreviewed lines at HEAD">Live code <small>…</small></button>
+          <button data-lane="removed" aria-pressed="false" title="Lines removed without replacements">Removals <small>…</small></button>
+        </div>
+        <div class="row batch-label"><strong>This batch</strong><span id="batch-count">Preparing…</span></div>
+        <progress id="batch-progress" value="0" max="100" aria-label="Lines reviewed in this batch"></progress>
+        <button id="plan-summary" title="Change the batch plan"></button>
+      </div>
+      <div id="itinerary" aria-label="Sections in this batch"></div>
+      <div class="queue-foot">
+        <button id="previous-plan" hidden><svg><use href="#back"/></svg><span></span></button>
+        <button id="unavailable" hidden></button>
+        <button id="saved-later" hidden></button>
+        <button id="arrivals" hidden><svg><use href="#branch-icon"/></svg><span></span><svg><use href="#forward"/></svg></button>
+        <button id="verify-link" hidden><svg><use href="#chat"/></svg><span></span><svg><use href="#forward"/></svg></button>
+        <button id="activity" title="Review activity, coverage and branch checkpoint"><span id="spark"></span><span id="today">Review activity</span><svg><use href="#forward"/></svg></button>
+      </div>
+    </div>
+    <div id="session" hidden>
+      <div class="queue-top">
+        <div class="row"><h2>File queue</h2><button id="collect-files" class="bordered"><svg><use href="#folder"/></svg>Add files</button></div>
+        <div class="queue-switch">
+          <select id="session-selector" aria-label="Switch review queue"></select>
+          <button class="new-queue" title="Create a file queue">+ New</button>
+        </div>
+        <div id="session-summary" role="status"></div>
+        <button id="start-session" class="primary">Start review</button>
+      </div>
+      <div id="session-list" aria-label="Queued files"></div>
+      <div class="queue-empty" hidden>
+        <svg><use href="#layers"/></svg>
+        <h3>No files queued</h3>
+        <p>In Files, press <kbd>A</kbd> on an open file or use <b>+</b> in the tree. Start reading when your list is ready.</p>
+        <button class="bordered" id="find-files">Browse files</button>
+      </div>
+      <footer>
+        <button id="rename-queue">Rename</button>
+        <button id="clear-queue">Clear queue</button>
+        <button id="delete-queue">Delete</button>
+      </footer>
+    </div>
+    <div id="files" hidden>
+      <div class="row files-heading"><h2>Files</h2><button id="open-file-queue" class="bordered"><svg><use href="#layers"/></svg><span>View queue</span></button></div>
+      <div class="queue-switch">
+        <label for="collect-queue">Add to</label>
+        <select id="collect-queue" aria-label="Queue for adding files"></select>
+        <button class="new-queue" title="Create a file queue">+ New</button>
+      </div>
       <label class="search">
         <svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
-        <input type="search" placeholder="Find a file" aria-label="Find a file">
+        <input type="search" placeholder="Find a file" aria-label="Find a file" title="Enter to open · Shift+Enter to queue the first match">
         <kbd>/</kbd>
       </label>
       <div class="filters">
@@ -60,7 +137,10 @@
       <p hidden id="empty">No matching files.</p>
     </div>
     <article id="git" hidden aria-label="Git commit" aria-live="polite">
-      <h2>Commit <a id="checkout" title="Browse files at this commit"><code></code></a></h2>
+      <div class="row git-top"><h2>Commits</h2><button class="bordered" id="all-commits">All commits</button></div>
+      <div id="commit-list"></div>
+      <div id="commit-detail" hidden>
+      <div class="row"><h2>Commit <a id="checkout" title="Browse files at this commit"><code></code></a></h2><button id="queue-commit" class="bordered">Queue commit</button></div>
       <div id="message"></div>
       <div id="changes" hidden>
         <div class="filters">
@@ -74,6 +154,7 @@
         <ul></ul>
       </div>
       <dl></dl>
+      </div>
     </article>
     <div id="comments" hidden>
       <div class="comments-heading">
@@ -83,6 +164,7 @@
       <select id="scope" aria-label="Comment scope">
         <option value="all">All surviving comments</option>
         <option value="file">Current file</option>
+        <option value="important">Important · pending</option>
         <option value="revision">Written at this commit</option>
         <option value="missing">No surviving lines</option>
       </select>
@@ -94,7 +176,7 @@
         <button id="select-all">All</button>
         <button id="select-none">None</button>
       </div>
-      <div id="missing-description" hidden>None of the commented lines remain in the working tree. Compare the changes before resolving.</div>
+      <div id="missing-description" hidden>These lines are gone. Compare the changes, then resolve the comment or star it to link new lines.</div>
       <div id="comment-list">Loading comments…</div>
       <footer>
         <span id="historical-warning" hidden></span>
@@ -104,17 +186,90 @@
   </aside>
   <main>
     $schema_alert
-    <section>
+    <section class="file-bar">
+      <button id="toggle-panel" class="icon" aria-label="Toggle sidebar" title="Toggle sidebar (B)"><svg><use href="#pane"/></svg></button>
       <div class="path"><span>$parent</span><strong>$leaf</strong></div>
-      <span class="total">$total</span>
-      <span $hidden class="count" data-count="$count" data-total="$lines" title="Unread lines from [AI] commits">$count unreviewed</span>
-      <div $hidden class="arrows">
-        <button disabled title="Previous unreviewed section" aria-label="Previous unreviewed section"><svg><use href="#up"/></svg></button>
-        <button disabled title="Next unreviewed section" aria-label="Next unreviewed section"><svg><use href="#up"/></svg></button>
+      <button id="copy-path" class="icon" title="Copy file path" aria-label="Copy file path"><svg><use href="#copy-icon"/></svg></button>
+      <span id="snapshot-info"></span>
+      <span class="total browse-only">$total</span>
+      <span $hidden class="count browse-only" data-count="$count" data-total="$lines" title="Unreviewed lines from AI commits">$count unreviewed</span>
+      <div $hidden class="arrows browse-only">
+        <button disabled title="Previous unreviewed section (K)" aria-label="Previous unreviewed section"><svg><use href="#up"/></svg></button>
+        <button disabled title="Next unreviewed section (J)" aria-label="Next unreviewed section"><svg><use href="#up"/></svg></button>
+      </div>
+      <div class="view-tools">
+        <button id="wrap" class="icon" aria-label="Wrap lines" title="Wrap lines (W)"><svg><use href="#wrap-icon"/></svg></button>
+        <button id="hashes" class="icon" aria-label="Commit hashes" title="Show commit hashes (H)">
+          <svg viewBox="0 0 24 24"><path d="M5 9h16M3 15h16M10 3 6 21M18 3 14 21"/></svg>
+        </button>
+        <button id="references-button" class="icon" title="Find tests and references (T)" aria-label="Find tests and references"><svg><use href="#magnifier"/></svg></button>
+        <button id="maximize" class="icon" title="Maximize reader (Z)" aria-label="Maximize reader" aria-pressed="false" aria-keyshortcuts="Z">
+          <svg viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-7 7M4 14v6h6M4 20l7-7"/></svg>
+        </button>
       </div>
     </section>
-    <div class="source">$content</div>
-    <details id="history" open>
+    <section id="link-bar" aria-label="Link lines to a comment" hidden>
+      <button id="inspect-pin" title="Show this comment in the sidebar"><b></b><span></span></button>
+      <span id="link-range"></span>
+      <button id="add-link" class="primary" aria-keyshortcuts="L" title="Keep existing links and add these lines (L)">Add link <kbd>L</kbd></button>
+      <button id="replace-links" class="bordered" title="Replace all current links with these lines">Replace…</button>
+      <button id="stop-linking" title="Stop linking and return to important comments">Done</button>
+    </section>
+    <div id="reading" class="review-only" hidden>
+      <div class="reading-top">
+        <div class="section-info">
+          <h1 id="section-title"></h1><span id="range"></span>
+        </div>
+        <div class="segments" id="modes" role="group" aria-label="Code view">
+          <button data-mode="focus" aria-pressed="true" title="Show the section with nearby context">Focus</button>
+          <button data-mode="file" aria-pressed="false" title="Toggle full file (F)">Full file</button>
+          <button data-mode="diff" aria-pressed="false" title="Toggle original change (D)">Diff</button>
+        </div>
+      </div>
+      <div id="provenance"></div>
+    </div>
+    <div id="loading" class="review-only" role="status">
+      <svg><use href="#layers"/></svg><strong>Building your queue</strong>
+      <span>Checking which AI changes are still at HEAD…</span>
+    </div>
+    <div id="finish" hidden aria-live="polite">
+      <div class="finish-symbol"><svg><use href="#tick"/></svg></div>
+      <h1></h1><p></p><div class="finish-actions"></div>
+    </div>
+    <div id="reader">
+      <button id="more-above" hidden class="expand"></button>
+      <div class="source">$content</div>
+      <button id="more-below" hidden class="expand"></button>
+      <div id="inline-notes" hidden></div>
+    </div>
+    <div id="diff" hidden></div>
+    <div id="feedback" hidden role="status"></div>
+    <div id="actions">
+      <div id="stepper" class="review-only">
+        <button id="previous" aria-label="Previous section" title="Previous section (K)"><svg><use href="#back"/></svg></button>
+        <span id="step"></span>
+        <button id="next" aria-label="Next section" title="Next section (J)"><svg><use href="#forward"/></svg></button>
+      </div>
+      <div id="file-stepper" hidden>
+        <button id="previous-file" aria-label="Previous queued file" title="Previous queued file ([)"><svg><use href="#back"/></svg></button>
+        <button id="file-step" title="Show file queue (Q)"></button>
+        <button id="next-file" aria-label="Next queued file" title="Next queued file (])"><svg><use href="#forward"/></svg></button>
+      </div>
+      <button id="review-selection" class="bordered" aria-keyshortcuts="R" hidden><span></span><kbd>R</kbd></button>
+      <button id="undo" title="Undo the last review (U)" disabled><svg><use href="#undo-icon"/></svg><span>Undo</span><kbd>U</kbd></button>
+      <span id="notice" hidden role="status"></span>
+      <button id="add-comment" aria-label="Add or edit comment" title="Add or edit comment (C)" aria-keyshortcuts="C">
+        <svg><use href="#chat"/></svg><span>Comment</span><kbd>C</kbd>
+      </button>
+      <button id="later" class="review-only bordered" title="Leave this section unreviewed and move on (S)"><svg><use href="#clock"/></svg><span>Later</span><kbd>S</kbd></button>
+      <button id="approve" class="review-only primary" title="Mark just the highlighted lines reviewed and advance (E)" aria-keyshortcuts="E">
+        <svg><use href="#tick"/></svg><span>Review &amp; next</span><kbd>E</kbd>
+      </button>
+      <button id="linked-files" class="bordered" hidden></button>
+      <button class="browse-only primary" id="review-file" aria-keyshortcuts="A" title="Queue this file (A)"><svg><use href="#layers"/></svg><span>Queue file</span><kbd>A</kbd></button>
+      <button id="finish-file" class="primary" aria-keyshortcuts="Shift+Enter" title="Remove this file from the queue and advance (Shift+Enter). Review marks stay unchanged." hidden><svg><use href="#tick"/></svg><span>Done &amp; next</span><kbd>⇧↵</kbd></button>
+    </div>
+    <details id="history">
       <summary aria-keyshortcuts="Control+Shift+M" title="Toggle history (Ctrl+Shift+M)">History <span id="matches"></span>
         <span class="ai-commit">AI</span><span class="other-commit">Other</span>
       </summary>
@@ -126,10 +281,80 @@
       </div>
     </details>
   </main>
+  <dialog id="queue-editor" aria-labelledby="queue-title">
+    <form>
+      <h2 id="queue-title">New file queue</h2>
+      <p></p>
+      <label>Queue name<input id="queue-name" maxlength="60" autocomplete="off" required></label>
+      <div role="alert"></div>
+      <footer><button type="button" data-close>Cancel</button><button class="primary" id="save-queue">Create queue</button></footer>
+    </form>
+  </dialog>
+  <dialog id="linked-dialog" aria-labelledby="linked-title">
+    <div class="dialog-heading"><h2 id="linked-title">Linked files</h2><button data-close class="icon" aria-label="Close linked files"><svg><use href="#cross"/></svg></button></div>
+    <p></p>
+    <div id="related-paths"></div>
+    <footer><button data-close>Done</button><button class="primary" id="queue-linked">Queue all</button></footer>
+  </dialog>
+  <dialog id="planner" aria-labelledby="plan-title">
+    <div class="dialog-heading"><h2 id="plan-title">Plan a batch</h2><button data-close class="icon" aria-label="Close planner"><svg><use href="#cross"/></svg></button></div>
+    <form id="filters">
+      <label id="later-filter"><input type="checkbox" id="filter-later">Only sections saved for later</label>
+      <label>File or folder<input id="filter-path" type="search" placeholder="Filter paths…" autocomplete="off" spellcheck="false"></label>
+      <div id="categories" class="segments" role="group" aria-label="File type"></div>
+      <label>Commits<select id="filter-commit"></select></label>
+      <div class="field-pair">
+        <label>Review order<select id="sort">
+          <option value="changed">Most changed</option>
+          <option value="oldest">Oldest first</option>
+          <option value="newest">Newest first</option>
+          <option value="short">Small files first</option>
+          <option value="path">File path</option>
+        </select></label>
+        <label>Batch size<select id="limit">
+          <option value="40">About 40 lines</option>
+          <option value="100" selected>About 100 lines</option>
+          <option value="250">About 250 lines</option>
+          <option value="0">All matching lines</option>
+        </select></label>
+      </div>
+      <p id="ordering"></p>
+      <div id="plan-total" aria-live="polite"></div>
+      <div id="plan-files"></div>
+      <footer><button id="reset-plan" type="button">Clear filters</button><button class="primary" id="start" type="submit">Start batch</button></footer>
+    </form>
+  </dialog>
+  <dialog id="stats" aria-labelledby="stats-title">
+    <div class="dialog-heading"><h2 id="stats-title">Review activity</h2><button data-close class="icon" aria-label="Close activity"><svg><use href="#cross"/></svg></button></div>
+    <div id="stats-body"></div>
+  </dialog>
+  <dialog id="arrivals-panel" aria-labelledby="arrivals-title">
+    <div class="dialog-heading"><h2 id="arrivals-title">New since checkpoint</h2><button data-close class="icon" aria-label="Close checkpoint"><svg><use href="#cross"/></svg></button></div>
+    <p>Compare this branch with a commit. Moving the checkpoint keeps all review marks and pending work.</p>
+    <label for="checkpoint">Track changes after</label>
+    <select id="checkpoint"></select>
+    <div id="new-lines"></div>
+    <footer><button id="checkpoint-head">Use current HEAD</button><button class="primary" id="save-checkpoint">Save checkpoint</button></footer>
+  </dialog>
+  <dialog id="references" aria-labelledby="references-title">
+    <div class="dialog-heading"><h2 id="references-title">Tests &amp; references</h2><button data-close class="icon" aria-label="Close references"><svg><use href="#cross"/></svg></button></div>
+    <form class="search" id="find-form"><svg><use href="#magnifier"/></svg><input type="search" aria-label="Find text at this revision" autocomplete="off" maxlength="200" placeholder="Find exact text…" spellcheck="false"><button class="primary">Find</button></form>
+    <div id="result-count" role="status"></div>
+    <div id="search-results"></div>
+  </dialog>
+  <dialog id="shortcuts" aria-labelledby="keys-title">
+    <div class="dialog-heading"><h2 id="keys-title">Keyboard shortcuts</h2><button data-close class="icon" aria-label="Close shortcuts"><svg><use href="#cross"/></svg></button></div>
+    <div id="key-list"></div>
+  </dialog>
+  <dialog id="origins" aria-labelledby="origins-title">
+    <div class="dialog-heading"><h2 id="origins-title">Origin commits</h2><button data-close class="icon" aria-label="Close origins"><svg><use href="#cross"/></svg></button></div>
+    <div id="origin-list"></div>
+  </dialog>
   <dialog id="comparison" aria-labelledby="comparison-title">
     <div class="comparison-heading">
       <h2 id="comparison-title">Review changes</h2>
       <span id="comparison-status"></span>
+      <span id="comparison-actions"></span>
       <button id="close-comparison" title="Close (Esc)" aria-label="Close comparison">
         <svg viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></svg>
       </button>
@@ -145,6 +370,20 @@
       <button id="next-comment" title="Next comment (→)">Next →</button>
       <span id="comparison-error" role="alert"></span>
       <button id="resolve-comparison" class="primary">Resolve</button>
+    </footer>
+  </dialog>
+  <dialog id="replace-dialog" aria-labelledby="replace-title">
+    <h2 id="replace-title">Replace all current links?</h2>
+    <blockquote></blockquote>
+    <h3>Current locations</h3>
+    <code id="old-links"></code>
+    <h3>New location</h3>
+    <code id="new-link"></code>
+    <p>Only the new selection will track this comment. You can still compare the original lines.</p>
+    <div role="alert"></div>
+    <footer>
+      <button data-close autofocus>Cancel</button>
+      <button class="primary" id="confirm-replace">Replace links</button>
     </footer>
   </dialog>
   <dialog id="comment-choices" aria-labelledby="choices-title">

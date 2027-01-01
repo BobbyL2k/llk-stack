@@ -11,6 +11,7 @@ const resolveComparison = document.querySelector('#resolve-comparison');
 let missingComments = [];
 let reviewQueue = [];
 let reviewingId;
+let comparingOriginal = false;
 let contextRequest;
 
 function setMissingComments(items) {
@@ -28,15 +29,16 @@ verifyComments.onclick = () => {
   commentList.querySelector('.compare-comment')?.focus();
 };
 
-function compareButton(id) {
+function compareButton(id, original = false) {
   const button = document.createElement('button');
   button.className = 'compare-comment';
-  button.textContent = 'Compare';
+  button.textContent = original ? 'Original' : 'Compare';
+  if (original) button.title = 'Compare the lines this comment was first written on';
   button.dataset.id = id;
   button.onclick = () => {
     // Keep the order stable as comments are resolved while the dialog is open.
-    reviewQueue = orderedMissing().map(comment => comment.id);
-    openComparison(id);
+    reviewQueue = original ? [id] : orderedMissing().map(comment => comment.id);
+    openComparison(id, original);
   };
   return button;
 }
@@ -58,11 +60,12 @@ function renderMissingComments() {
       commentList.append(heading);
     }
     const row = document.createElement('article');
+    row.dataset.id = comment.id;
     row.classList.toggle('resolved', comment.resolved);
     const file = document.createElement('strong');
     const path = comment.originalRanges
       ? locationLabel(comment.files[0], comment.originalRanges) : comment.files.join(', ');
-    file.textContent = (comment.important ? '★ ' : '') + path;
+    file.textContent = path;
     const text = document.createElement('div');
     text.textContent = comment.text;
     const actions = document.createElement('footer');
@@ -73,8 +76,10 @@ function renderMissingComments() {
     status.onclick = () => changeFlag(status, '/comments/status', {
       id: comment.id, resolved: !comment.resolved, original: comment.text
     });
-    actions.append(label, compareButton(comment.id), status);
-    row.append(file, text, actions);
+    actions.append(label, compareButton(comment.id));
+    appendLinkActions(actions, comment);
+    actions.append(status);
+    row.append(file, starButton(comment), text, actions);
     commentList.append(row);
   }
   commentList.scrollTop = scroll;
@@ -89,6 +94,11 @@ function comparisonPanel(data, original) {
   label.textContent = original ? 'Commented lines' : data.revision ? 'After change' : 'Working tree';
   if (!original) label.title = 'Green highlights the changed block near the original lines.';
   heading.append(label);
+  if (!original && !data.revision && data.line && data.blocks?.length && fileLinks.has(data.file)) {
+    const jump = action('Link here…', () => pinComment(comparisonComment(reviewingId), data), 'pin-here');
+    jump.title = 'Pin this comment and open the working file here to choose lines';
+    heading.append(jump);
+  }
   if (data.revision) {
     const hash = document.createElement('code');
     hash.textContent = data.revision.slice(0, 8);
@@ -184,6 +194,7 @@ async function loadComparison(target = '', expanded = false) {
   comparisonError.textContent = '';
   try {
     const query = new URLSearchParams({id: reviewingId, compare: target});
+    if (comparingOriginal) query.set('original', '1');
     if (expanded) query.set('more', '1');
     const response = await fetch('/comments/context?' + query, {signal});
     if (!response.ok) throw new Error();
@@ -195,22 +206,39 @@ async function loadComparison(target = '', expanded = false) {
 }
 
 function updateComparisonStatus(comment) {
+  document.querySelector('#comparison-text').textContent = comment.text;
+  comparison.classList.toggle('can-link', canLink(comment));
   document.querySelector('#comparison-status').classList.toggle('resolved', comment.resolved);
   document.querySelector('#comparison-status').textContent = comment.resolved ? 'Resolved' : 'Pending';
   resolveComparison.textContent = comment.resolved ? 'Reopen' : 'Resolve';
   resolveComparison.disabled = false;
+  const actions = $('#comparison-actions');
+  actions.replaceChildren(starButton(comment));
+  if (comment.relinked && missingComments.some(item => item.id === comment.id)) {
+    actions.append(action(comparingOriginal ? 'Current links' : 'Original lines',
+      () => openComparison(comment.id, !comparingOriginal)));
+  }
+  if (canLink(comment)) actions.append(linkButton(comment));
 }
 
-function openComparison(id) {
-  const comment = missingComments.find(item => item.id === id);
+function comparisonComment(id) {
+  return missingComments.find(item => item.id === id) || comments.find(item => item.id === id);
+}
+
+function openComparison(id, original = false) {
+  const comment = comparisonComment(id);
   if (!comment) return;
   reviewingId = id;
+  comparingOriginal = original;
   const index = reviewQueue.indexOf(id);
   previousComment.disabled = index === 0;
   nextComment.disabled = index === reviewQueue.length - 1;
   document.querySelector('#comparison-position').textContent = (index + 1) + ' of ' + reviewQueue.length;
-  document.querySelector('#comparison-title').textContent = 'Review comment #' + id;
-  document.querySelector('#comparison-text').textContent = comment.text;
+  document.querySelector('#comparison-title').textContent =
+    (original ? 'Original lines · #' : 'Review comment #') + id;
+  for (const item of [previousComment, nextComment, $('#comparison-position')]) {
+    item.hidden = reviewQueue.length < 2;
+  }
   updateComparisonStatus(comment);
   comparisonTargets.replaceChildren();
   document.querySelector('#comparison-body').scrollTop = 0;
@@ -220,7 +248,7 @@ function openComparison(id) {
 }
 
 resolveComparison.onclick = async () => {
-  const comment = missingComments.find(item => item.id === reviewingId);
+  const comment = comparisonComment(reviewingId);
   if (!comment) return;
   resolveComparison.disabled = true;
   comparisonError.textContent = '';
@@ -229,7 +257,7 @@ resolveComparison.onclick = async () => {
       id: comment.id, resolved: !comment.resolved, original: comment.text
     });
     if (comment.id !== reviewingId || !comparison.open) return;
-    const updated = missingComments.find(item => item.id === reviewingId);
+    const updated = comparisonComment(reviewingId);
     if (!updated) comparison.close();
     else {
       updateComparisonStatus(updated);
@@ -254,5 +282,6 @@ comparison.onkeydown = event => {
 document.querySelector('#close-comparison').onclick = () => comparison.close();
 comparison.onclose = () => {
   contextRequest?.abort();
+  if (commentView.hidden) return;
   commentList.querySelector(`.compare-comment[data-id="${reviewingId}"]`)?.focus();
 };

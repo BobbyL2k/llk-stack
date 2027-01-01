@@ -10,7 +10,7 @@ const output = preview.querySelector('textarea');
 const warning = document.querySelector('#historical-warning');
 let comments = [];
 let scoped = [];
-let repositoryPrefix = '';
+let repositoryPrefix = page.prefix;
 const choices = document.querySelector('#comment-choices');
 const overlapping = document.querySelector('#overlapping');
 let targetLines;
@@ -34,10 +34,15 @@ if (revision) {
 } else {
   scope.querySelector('[value=revision]').remove();
 }
-scope.value = sessionStorage.getItem('review.scope') || 'all';
+scope.value = params.get('scope') || sessionStorage.getItem('review.scope') || 'all';
 if (!scope.value) scope.value = 'all';
 scope.onchange = () => {
   sessionStorage.setItem('review.scope', scope.value);
+  if (params.has('scope')) {
+    const url = new URL(location.href);
+    url.searchParams.set('scope', scope.value);
+    history.replaceState(null, '', url);
+  }
   commentList.scrollTop = 0;
   omitted.clear();
   includedOutside.clear();
@@ -51,11 +56,13 @@ function locationLabel(path, ranges) {
 function commentLocation(comment, prefix = '') {
   const path = prefix + comment.file;
   if (comment.ranges.length) return locationLabel(path, comment.ranges);
+  if (!comment.savedRanges?.length) return path + ' · No matching lines';
   const version = comment.savedRevision?.slice(0, 8) || 'working tree';
   return locationLabel(path, comment.savedRanges) + ' · Saved in ' + version + ' · No matching lines';
 }
 
 function inScope(comment) {
+  if (scope.value === 'important') return comment.important && !comment.resolved;
   if (!comment.ranges.length) return false;
   if (scope.value === 'file') return comment.file === current?.title;
   if (scope.value === 'revision') return comment.revision === revision;
@@ -88,7 +95,10 @@ function updateSelection() {
 
 function showComments(items, prefix, missing = []) {
   setMissingComments(missing);
+  setNoteCount(new Set([...(items || []), ...missing].filter(item => !item.resolved).map(item => item.id)).size);
   comments = (items || []).filter(item => item.savedRanges || fileLinks.has(item.file));
+  const important = new Set(comments.filter(c => c.important && !c.resolved).map(c => c.id));
+  scope.querySelector('[value=important]').textContent = 'Important · pending (' + important.size + ')';
   repositoryPrefix = prefix || '';
   for (const line of source.querySelectorAll('.commented')) line.classList.remove('commented');
   for (const comment of comments) {
@@ -98,11 +108,38 @@ function showComments(items, prefix, missing = []) {
     }
   }
   renderComments();
+  if (items) syncPinnedComment();
   if (!items) commentList.textContent = 'Couldn’t load comments. Refresh to try again.';
+}
+
+// The blame scan emits a record per file. Selection, export and actions belong
+// to the comment as a whole, even when several files share it.
+function groupLocations(items) {
+  const grouped = new Map();
+  for (const item of items) {
+    if (!grouped.has(item.id)) grouped.set(item.id, {...item, locations: []});
+    grouped.get(item.id).locations.push(item);
+  }
+  return [...grouped.values()];
+}
+
+function locationList(comment, prefix = '') {
+  return (comment.locations || [comment]).map(item => commentLocation(item, prefix)).join('\n');
+}
+
+function starButton(comment) {
+  const star = action(comment.important ? '★' : '☆', () => changeFlag(star, '/comments/important', {
+    id: comment.id, file: comment.file, important: !comment.important, missing: !!comment.files
+  }), 'star');
+  star.setAttribute('aria-label', 'Important');
+  star.setAttribute('aria-pressed', String(comment.important));
+  star.title = comment.important ? 'Remove importance' : 'Mark important';
+  return star;
 }
 
 function renderComments() {
   const reviewing = scope.value === 'missing';
+  showImportant.closest('label').hidden = scope.value === 'important';
   commentView.classList.toggle('reviewing', reviewing);
   document.querySelector('#missing-description').hidden = !reviewing;
   if (reviewing) {
@@ -110,11 +147,13 @@ function renderComments() {
     renderMissingComments();
     return;
   }
-  const byLocation = (a, b) => a.file.localeCompare(b.file) ||
-    (a.ranges[0] || a.savedRanges[0])[0] - (b.ranges[0] || b.savedRanges[0])[0] || a.id - b.id;
-  const active = comments.filter(inScope).sort(byLocation);
-  const outside = comments.filter(c => c.important && !inScope(c)).sort(byLocation);
-  scoped = showImportant.checked ? active.concat(outside) : active;
+  const start = c => c.ranges[0]?.[0] ?? c.savedRanges?.[0]?.[0] ?? 0;
+  const byLocation = (a, b) => a.file.localeCompare(b.file) || start(a) - start(b) || a.id - b.id;
+  const active = groupLocations(comments.filter(inScope).sort(byLocation));
+  const ids = new Set(active.map(c => c.id));
+  const outside = showImportant.checked && scope.value !== 'important'
+    ? groupLocations(comments.filter(c => c.important && !ids.has(c.id)).sort(byLocation)) : [];
+  scoped = active.concat(outside);
   const scroll = commentList.scrollTop;
   commentList.replaceChildren();
   if (!scoped.length) commentList.textContent = 'No comments in this scope.';
@@ -125,15 +164,22 @@ function renderComments() {
       commentList.append(heading);
     }
     const row = document.createElement('article');
+    row.dataset.id = comment.id;
     row.classList.toggle('resolved', comment.resolved);
     const check = document.createElement('input');
     check.type = 'checkbox';
     check.checked = isSelected(comment);
     check.disabled = comment.resolved;
-    const link = document.createElement(comment.ranges.length ? 'a' : 'span');
-    link.textContent = commentLocation(comment);
-    if (comment.ranges.length) link.href = fileLinks.get(comment.file).href + '#L' + comment.ranges[0][0];
-    check.setAttribute('aria-label', 'Select ' + link.textContent);
+    const locations = element('span', null, 'locations');
+    for (const item of comment.locations) {
+      if (!item.ranges.length) locations.append(element('span', commentLocation(item)));
+      for (const range of item.ranges) {
+        const link = element('a', locationLabel(item.file, [range]));
+        link.href = fileLinks.get(item.file).href + '#L' + range[0];
+        locations.append(link);
+      }
+    }
+    check.setAttribute('aria-label', 'Select ' + locationList(comment));
     check.onchange = () => {
       setSelected(comment, check.checked);
       updateSelection();
@@ -145,15 +191,6 @@ function renderComments() {
     edit.textContent = 'Edit';
     edit.dataset.id = comment.id;
     edit.onclick = () => openEditor(comment, true);
-    const star = document.createElement('button');
-    star.className = 'star';
-    star.setAttribute('aria-label', 'Important');
-    star.setAttribute('aria-pressed', String(comment.important));
-    star.title = comment.important ? 'Remove importance' : 'Mark important';
-    star.textContent = comment.important ? '★' : '☆';
-    star.onclick = () => changeFlag(star, '/comments/important', {
-      id: comment.id, file: comment.file, important: !comment.important
-    });
     const status = document.createElement('button');
     status.textContent = comment.resolved ? 'Resolved · Reopen' : 'Resolve';
     status.onclick = () => changeFlag(status, '/comments/status', {
@@ -167,8 +204,9 @@ function renderComments() {
     if (!comment.ranges.length && missingComments.some(item => item.id === comment.id)) {
       actions.append(compareButton(comment.id));
     }
+    appendLinkActions(actions, comment);
     actions.append(edit, status, remove);
-    row.append(check, link, star, text, actions);
+    row.append(check, locations, starButton(comment), text, actions);
     commentList.append(row);
   }
   commentList.scrollTop = scroll;
@@ -177,12 +215,28 @@ function renderComments() {
 
 async function changeFlag(button, url, body) {
   button.disabled = true;
+  const inDialog = comparison.contains(button);
   try {
     await saveComment(url, body);
-    const row = commentList.querySelector(`.edit-comment[data-id="${body.id}"]`)?.closest('article');
-    if (button.classList.contains('star')) row?.querySelector('.star').focus({preventScroll: true});
+    if (inDialog && comparison.open && reviewingId === body.id) {
+      comparisonError.textContent = '';
+      const comment = comparisonComment(body.id);
+      if (comment) {
+        updateComparisonStatus(comment);
+        $('#comparison-actions .star').focus({preventScroll: true});
+      } else comparison.close();
+      return;
+    }
+    if (!inDialog && button.classList.contains('star')) {
+      const card = commentList.querySelector(`article[data-id="${body.id}"]`);
+      card?.querySelector('.star').focus({preventScroll: true});
+    }
   } catch (error) {
     button.disabled = false;
+    if (inDialog && comparison.open) {
+      comparisonError.textContent = error.message;
+      return;
+    }
     notice.textContent = error.message;
     notice.hidden = false;
   }
@@ -197,7 +251,7 @@ deletion.oncancel = event => {
 };
 
 function confirmDelete(comment) {
-  deletion.querySelector('code').textContent = commentLocation(comment);
+  deletion.querySelector('code').textContent = locationList(comment);
   deletion.querySelector('blockquote').textContent = comment.text;
   const errorMessage = deletion.querySelector('[role=alert]');
   errorMessage.textContent = '';
@@ -238,6 +292,10 @@ async function saveComment(url, body) {
       body: JSON.stringify({...body, rev: revision, version: document.body.dataset.version})
     });
     if (response.status === 409) {
+      if (url === '/comments/link') {
+        const data = await response.json().catch(() => ({}));
+        throw new Error(data.error || 'The comment or source changed. Refresh and check the selection again.');
+      }
       if (url === '/comments/status') throw new Error('Comment changed. Refresh and review it again.');
       if (url === '/comments/delete') throw new Error('Comment changed or already deleted. Refresh and try again.');
       if (body.original) throw new Error('This comment changed. Copy your draft and refresh before retrying.');
@@ -245,10 +303,16 @@ async function saveComment(url, body) {
         : 'The source changed. Copy your draft and refresh before retrying.');
     }
     if (!response.ok) throw new Error('Could not save the comment. Try again.');
-    marks = (await response.json()).marks;
+    acceptVersion(await response.json());
     if (body.resolved === false) omitted.delete(body.id);
     if (body.resolved || body.important === false) includedOutside.delete(body.id);
-    await loadCounts();
+    if (guided) {
+      try {
+        await queueCommentSaved();
+      } catch {
+        feedback('Comment saved. Refresh to show the latest comments.', true);
+      }
+    } else await loadCounts();
   } finally {
     pending--;
     commentWrites--;
@@ -256,19 +320,29 @@ async function saveComment(url, body) {
   }
 }
 
-async function startComment() {
+function commentSelection(explicit = false) {
+  if (reader.hidden || !current) return null;
   const selection = window.getSelection();
   const range = !selection.isCollapsed && selection.getRangeAt(0);
   let lines = range && range.intersectsNode(source) ? [...selectedTextLines(range)] : [];
+  if (!lines.length && explicit && !cursorActive) return null;
   if (!lines.length) lines = [...source.querySelectorAll('.selected, .cursor')];
   if (!lines.length && cursor) lines = [cursor];
-  if (!lines.length) return;
+  if (!lines.length) return null;
   const first = Number(lines[0].id.slice(1));
   const last = Number(lines.at(-1).id.slice(1));
+  return {file: current.title, first, last};
+}
+
+async function startComment() {
+  if (pending) return;
+  const target = commentSelection();
+  if (!target) return;
+  const {file, first, last} = target;
   await commentsReady;
   if (choices.open || compose.open) return;
-  targetLines = {file: current.title, first, last};
-  const matches = comments.filter(comment => comment.file === current.title &&
+  targetLines = target;
+  const matches = comments.filter(comment => comment.file === file &&
     comment.ranges.some(([start, end]) => start <= last && end >= first));
   if (!matches.length) return openEditor();
   overlapping.replaceChildren();
@@ -293,7 +367,7 @@ function openEditor(comment = null, sidebar = false) {
   compose.querySelector('h2').textContent = editing ? 'Edit comment' : 'Add comment';
   compose.querySelector('[type=submit]').textContent = editing ? 'Save changes' : 'Save comment';
   compose.querySelector('code').textContent = editing
-    ? commentLocation(editing)
+    ? locationList(editing)
     : locationLabel(targetLines.file, [[targetLines.first, targetLines.last]]);
   compose.querySelector('[role=alert]').textContent = '';
   draft.value = editing?.text || '';
@@ -345,9 +419,14 @@ draft.form.onsubmit = async event => {
       await saveComment('/comments', {...targetLines, text: draft.value});
     }
     compose.close();
-    if (!editing && scope.value === 'missing') {
+    if (!editing && ['missing', 'important'].includes(scope.value)) {
       scope.value = 'all';
-      scope.onchange();
+      if (guided) sessionStorage.setItem('review.scope', 'all');
+      else scope.onchange();
+    }
+    if (guided) {
+      feedback(editing ? 'Comment updated' : 'Comment saved');
+      return;
     }
     showSidebar(commentView);
     if (fromSidebar) {
@@ -365,14 +444,15 @@ draft.form.onsubmit = async event => {
 };
 
 document.addEventListener('keydown', event => {
-  if (!cursor || event.isComposing || event.altKey || event.metaKey || event.shiftKey ||
+  if (!cursor || reader.hidden || event.isComposing || event.altKey || event.metaKey || event.shiftKey ||
       event.target.closest('dialog, input, textarea, select, [contenteditable]')) return;
   if (event.ctrlKey && event.key.toLowerCase() === 'a') {
     event.preventDefault();
     if (event.repeat) return;
     window.getSelection().removeAllRanges();
-    for (const line of source.children) line.classList.add('selected');
-    moveCursor(source.lastElementChild, true);
+    const lines = source.querySelectorAll('.line:not([hidden])');
+    for (const line of lines) line.classList.add('selected');
+    moveCursor(lines[lines.length - 1], true);
     cursor.querySelector('.number').scrollIntoView({block: 'nearest'});
   } else if (!event.ctrlKey && event.key === 'c' && !event.repeat) {
     event.preventDefault();
@@ -384,7 +464,7 @@ exportButton.onclick = () => {
   if (commentWrites) return;
   const context = revision ? 'Commit ' + revision + ' (historical line numbers)' : 'Working tree';
   const entries = selectedComments().map(comment =>
-    commentLocation(comment, repositoryPrefix) + '\n' + comment.text
+    locationList(comment, repositoryPrefix) + '\n' + comment.text
   );
   output.value = [context, ...entries].join('\n\n');
   preview.querySelector('[role=status]').textContent = '';
@@ -402,5 +482,3 @@ document.querySelector('#copy-comments').onclick = async () => {
     status.textContent = 'Press Ctrl+C to copy';
   }
 };
-
-const commentsReady = loadCounts(true);

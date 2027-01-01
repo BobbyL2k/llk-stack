@@ -2,7 +2,7 @@
 # requires-python = ">=3.12"
 # dependencies = ["pygments>=2.19,<3", "watchfiles>=1.1,<2"]
 # ///
-"""Browse the current Git directory with line-level review markers."""
+"""Review AI changes after merge, one section at a time."""
 
 import argparse
 import codecs
@@ -14,6 +14,7 @@ import sqlite3
 import subprocess
 import sys
 from collections.abc import Generator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from difflib import SequenceMatcher
 from functools import lru_cache
@@ -33,21 +34,38 @@ from pygments.lexers.special import TextLexer
 from pygments.util import ClassNotFound
 from watchfiles import watch
 
+import decisions
+import worklist
+
+PREVIEW_LIMIT = 1024 * 1024
 HERE = Path(__file__).parent
 PAGE = Template((HERE / "index.html").read_text())
 FORMAT = HtmlFormatter(nowrap=True, style="friendly")
 ASSETS = {
     "/icon.svg": (
         "image/svg+xml",
-        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="#2857ca"/><path d="M12 10l-6 6 6 6m8-12 6 6-6 6m-6 2 4-16" stroke="white" stroke-width="2" fill="none"/></svg>',
+        (
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">'
+            '<rect width="32" height="32" rx="8" fill="#087568"/>'
+            '<path d="M5 11 16 5l11 6-11 6zM5 16l11 6 11-6M5 21l11 6 11-6" '
+            'stroke="white" stroke-width="2" fill="none"/></svg>'
+        ),
     ),
     "/style.css": (
         "text/css",
         FORMAT.get_style_defs(".source") + (HERE / "style.css").read_text(),
     ),
+    "/appearance.js": ("text/javascript", (HERE / "appearance.js").read_text()),
     "/comment-history.js": ("text/javascript", (HERE / "comment-history.js").read_text()),
     "/comments.js": ("text/javascript", (HERE / "comments.js").read_text()),
+    "/linking.js": ("text/javascript", (HERE / "linking.js").read_text()),
     "/review.js": ("text/javascript", (HERE / "review.js").read_text()),
+    "/desk.js": ("text/javascript", (HERE / "desk.js").read_text()),
+    "/reading.js": ("text/javascript", (HERE / "reading.js").read_text()),
+    "/activity.js": ("text/javascript", (HERE / "activity.js").read_text()),
+    "/planner.js": ("text/javascript", (HERE / "planner.js").read_text()),
+    "/queues.js": ("text/javascript", (HERE / "queues.js").read_text()),
+    "/desk.css": ("text/css", (HERE / "desk.css").read_text()),
 }
 
 
@@ -113,11 +131,12 @@ type Key = tuple[str, str, int]  # Commit, original repository path, original li
 # Tables are created independently on the first mark or comment. Keep these
 # definitions as the single source of truth for both creation and validation.
 SCHEMA = {
-    "marks": """
-        CREATE TABLE IF NOT EXISTS marks (
-            sha TEXT, path TEXT, line INTEGER,
-            PRIMARY KEY (sha, path, line)
-        ) WITHOUT ROWID
+    **decisions.SCHEMA,
+    "comment_links": """
+        CREATE TABLE IF NOT EXISTS comment_links (
+            comment_id INTEGER PRIMARY KEY REFERENCES comments(id) ON DELETE CASCADE,
+            anchors TEXT NOT NULL
+        )
     """,
     "important_comments": """
         CREATE TABLE IF NOT EXISTS important_comments (
@@ -168,13 +187,7 @@ def schema_warning(path: Path) -> str:
 
 
 def read_marks(path: Path) -> set[Key]:
-    if not path.exists():
-        return set()
-    with closing(sqlite3.connect(path)) as db:
-        # A concurrent first writer may still be creating the table.
-        if not db.execute("SELECT 1 FROM sqlite_master WHERE name='marks'").fetchone():
-            return set()
-        return set(db.execute("SELECT sha, path, line FROM marks"))
+    return decisions.read(path)
 
 
 def set_read(path: Path, keys: list[Key], value: bool) -> None:
@@ -233,7 +246,7 @@ def blame(name: str, revision: str = "") -> Blame:
 
 
 def preview_issue(path: Path) -> str | None:
-    if path.stat().st_size > 1024 * 1024:
+    if path.stat().st_size > PREVIEW_LIMIT:
         return "Preview limited to files up to 1 MiB."
     if b"\0" in path.read_bytes():
         return "Binary file. No source preview."
@@ -252,6 +265,11 @@ def git_dirs(root: Path) -> tuple[Path, Path]:
 
 def review_path() -> Path:
     return git_dirs(Path.cwd())[1] / "source-reviewer.sqlite3"
+
+
+def workspace_id() -> str:
+    # A launch in a sibling worktree or subtree gets its own plan and cursor.
+    return hashlib.blake2b(os.fsencode(Path.cwd()), digest_size=12).hexdigest()
 
 
 def review_version() -> str:
@@ -319,9 +337,9 @@ def revision_view(root: Path, head: bytes, sha: str) -> Revision:
     return Revision(head, sha, blobs)
 
 
-@lru_cache(maxsize=256)
+@lru_cache(maxsize=512)
 def historical_source(root: Path, sha: str, name: str, oid: str, size: int) -> Blame | str:
-    if size > 1024 * 1024:
+    if size > PREVIEW_LIMIT:
         return "Preview limited to files up to 1 MiB."
     if b"\0" in git("cat-file", "blob", oid):
         return "Binary file. No source preview."
@@ -468,27 +486,33 @@ def valid_comment(text: object) -> bool:
     return isinstance(text, str) and bool(text.strip()) and len(text) <= 8000
 
 
-def add_comment(state: View, body: dict) -> bool:
-    name, first, last, text = (body[k] for k in ("file", "first", "last", "text"))
-    if not (
-        isinstance(name, str) and type(first) is int and type(last) is int
-        and valid_comment(text)
-    ):
+def selected_comment_keys(state: View, body: dict) -> list[Key]:
+    name, first, last = (body[k] for k in ("file", "first", "last"))
+    if not (isinstance(name, str) and type(first) is int and type(last) is int):
         raise ValueError
     if name not in state.names or body.get("version") != state.version:
-        return False
+        return []
     if isinstance(state, Snapshot) and (
         file_stamp(name) != state.stamps[name] or git("rev-parse", "HEAD") != state.head
         or name not in tracked_files(name)
     ):
-        return False
+        return []
     data = view_source(state, name)
     if isinstance(data, str) or not 1 <= first <= last <= len(data.origins):
-        return False
+        return []
     if isinstance(state, Snapshot) and file_stamp(name) != state.stamps[name]:
-        return False
+        return []
     anchors = comment_keys(data, name, state.head.decode().strip())
-    keys = list(islice(anchors, first - 1, last))
+    return list(islice(anchors, first - 1, last))
+
+
+def add_comment(state: View, body: dict) -> bool:
+    text = body["text"]
+    if not valid_comment(text):
+        raise ValueError
+    keys = selected_comment_keys(state, body)
+    if not keys:
+        return False
     revision = state.version if isinstance(state, Revision) else ""
     with closing(sqlite3.connect(review_path())) as db, db:
         db.execute(SCHEMA["comments"])
@@ -505,6 +529,12 @@ class Comment(NamedTuple):
     text: str
     resolved: bool
     important: bool
+    relinked: bool
+    link_version: str
+
+
+def link_version(anchors: str) -> str:
+    return hashlib.blake2b(anchors.encode(), digest_size=12).hexdigest()
 
 
 def edit_comment(number: int, original: str, text: str) -> bool:
@@ -548,15 +578,22 @@ class CommentIndex(NamedTuple):
     saved: dict[int, dict]
 
 
-def comment_index(path: Path) -> CommentIndex:
+def comment_index(path: Path, *, original: bool = False) -> CommentIndex:
     index = CommentIndex({}, {}, {})
     if not path.exists():
         return index
     with closing(sqlite3.connect(path)) as db:
-        if not db.execute("SELECT 1 FROM sqlite_master WHERE name='comments'").fetchone():
+        db.execute("BEGIN")
+        tables = {name for name, in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if "comments" not in tables:
             return index
+        # The creation anchors are immutable. Only the active set changes when
+        # linking a comment, so its original comparison remains available.
+        links = {}
+        if "comment_links" in tables and not original:
+            links = dict(db.execute("SELECT comment_id, anchors FROM comment_links"))
         stars = {}
-        if db.execute("SELECT 1 FROM sqlite_master WHERE name='important_comments'").fetchone():
+        if "important_comments" in tables:
             stars = {
                 number: (name, ranges, revision)
                 for number, name, ranges, revision in db.execute(
@@ -567,7 +604,11 @@ def comment_index(path: Path) -> CommentIndex:
         for number, rev, text, anchors, resolved in db.execute(
             "SELECT id, revision, body, anchors, resolved FROM comments ORDER BY id"
         ):
-            comment = Comment(number, rev, text, bool(resolved), number in stars)
+            anchors = links.get(number, anchors)
+            comment = Comment(
+                number, rev, text, bool(resolved), number in stars,
+                number in links, link_version(anchors),
+            )
             if comment.important:
                 name, ranges, revision = stars[number]
                 if name.startswith(prefix):
@@ -576,7 +617,17 @@ def comment_index(path: Path) -> CommentIndex:
                         "ranges": [], "savedRanges": json.loads(ranges), "savedRevision": revision,
                     }
             for sha, path_name, line in json.loads(anchors):
-                index.anchors.setdefault((sha, path_name, line), []).append(comment)
+                key = (sha, path_name, line)
+                index.anchors.setdefault(key, []).append(comment)
+                # A later link in a sibling directory can move the saved
+                # fallback outside this launch root. Keep the in-scope star
+                # available without revealing the other path or inventing lines.
+                if (comment.important and number not in index.saved
+                        and (name := scoped_path(key, prefix, Path.cwd()))):
+                    index.saved[number] = {
+                        **comment._asdict(), "file": name, "ranges": [],
+                        "savedRanges": [], "savedRevision": "",
+                    }
                 if sha.startswith("local:"):
                     index.local_bases.setdefault(path_name, set()).add(sha.split(":")[1])
     return index
@@ -638,28 +689,57 @@ def set_important(state: View, body: dict) -> bool:
             ).rowcount == 1
 
     # Save a fallback location only. Live blame matches always take precedence.
-    name = body["file"]
-    if not isinstance(name, str) or name not in state.names or body.get("version") != state.version:
+    if body.get("version") != state.version:
         return False
-    if isinstance(state, Snapshot) and file_stamp(name) != state.stamps[name]:
-        return False
-    data = view_source(state, name)
-    if isinstance(data, str):
-        return False
-    revision = state.version if isinstance(state, Revision) else ""
-    tip = revision or state.head.decode().strip()
-    matches = file_comments(comment_index(path), data, name, tip)
-    match = next((item for item in matches if item["id"] == number), None)
-    if not match:
-        return False
+    if body.get("missing") is True:
+        if not isinstance(state, Snapshot):
+            return False
+        missing = []
+        tree_counts(state, missing=missing)
+        if not any(item["id"] == number for item in missing):
+            return False
+        # Never take a deleted path or a historical line number from the client.
+        # Lost uncommitted text may leave only a path, with no recoverable lines.
+        sources = comment_sources(state, number)
+        (revision, name), numbers = max(sources.items(), key=lambda item: len(item[1]))
+        ranges = line_ranges(numbers)
+    else:
+        name = body["file"]
+        if not isinstance(name, str) or name not in state.names:
+            return False
+        if isinstance(state, Snapshot) and file_stamp(name) != state.stamps[name]:
+            return False
+        data = view_source(state, name)
+        if isinstance(data, str):
+            return False
+        revision = state.version if isinstance(state, Revision) else ""
+        tip = revision or state.head.decode().strip()
+        matches = file_comments(comment_index(path), data, name, tip)
+        match = next((item for item in matches if item["id"] == number), None)
+        if not match:
+            return False
+        ranges = match["ranges"]
     with closing(sqlite3.connect(path)) as db, db:
         db.execute("PRAGMA foreign_keys = ON")
         db.execute(SCHEMA["important_comments"])
         db.execute(
             "INSERT OR IGNORE INTO important_comments VALUES (?, ?, ?, ?)",
-            (number, repository_prefix() + name, json.dumps(match["ranges"]), revision),
+            (number, repository_prefix() + name, json.dumps(ranges), revision),
         )
     return True
+
+
+def scoped_path(key: Key, prefix: str, root: Path) -> str:
+    sha, path, _ = key
+    if sha.startswith("local:"):
+        if not Path(path).is_relative_to(root):
+            return ""
+        name = str(Path(path).relative_to(root))
+    elif path.startswith(prefix):
+        name = path.removeprefix(prefix)
+    else:
+        return ""
+    return "" if Path(name).is_absolute() or ".." in Path(name).parts else name
 
 
 def scoped_anchors(index: CommentIndex) -> Generator[tuple[Comment, str, Key]]:
@@ -667,19 +747,63 @@ def scoped_anchors(index: CommentIndex) -> Generator[tuple[Comment, str, Key]]:
     prefix = repository_prefix()
     root = Path.cwd()
     for key, attached in index.anchors.items():
-        sha, path, _ = key
-        if sha.startswith("local:"):
-            if not Path(path).is_relative_to(root):
-                continue
-            name = str(Path(path).relative_to(root))
-        elif path.startswith(prefix):
-            name = path.removeprefix(prefix)
-        else:
-            continue
-        if not name or Path(name).is_absolute() or ".." in Path(name).parts:
+        name = scoped_path(key, prefix, root)
+        if not name:
             continue
         for comment in attached:
             yield comment, name, key
+
+
+def link_comment(state: View, body: dict) -> bool:
+    """Attach a working-tree selection, checking the note again under the write lock."""
+    number, mode = body["id"], body["mode"]
+    if (type(number) is not int or not 0 < number < 2**63 or mode not in ("add", "replace")
+            or not valid_comment(body["original"]) or not isinstance(body["link_version"], str)):
+        raise ValueError
+    if not isinstance(state, Snapshot) or not (keys := selected_comment_keys(state, body)):
+        return False
+    path, prefix, root = review_path(), repository_prefix(), Path.cwd()
+    if not path.exists():
+        return False
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("PRAGMA foreign_keys = ON")
+        db.execute("BEGIN IMMEDIATE")
+        if not decisions.exists(db, "important_comments"):
+            return False
+        row = db.execute(
+            "SELECT c.anchors, i.path FROM comments c JOIN important_comments i ON c.id=i.comment_id "
+            "WHERE c.id=? AND c.body=? AND c.resolved=0", (number, body["original"]),
+        ).fetchone()
+        if not row:
+            return False
+        override = None
+        if decisions.exists(db, "comment_links"):
+            override = db.execute(
+                "SELECT anchors FROM comment_links WHERE comment_id=?", (number,)
+            ).fetchone()
+        anchors = override[0] if override else row[0]
+        if link_version(anchors) != body["link_version"]:
+            return False
+        existing = [tuple(key) for key in json.loads(anchors)]
+        scoped = [scoped_path(key, prefix, root) for key in existing]
+        if not any(scoped) and not row[1].startswith(prefix):
+            return False
+        if mode == "replace" and not all(scoped):
+            raise decisions.Conflict("Some links are outside this directory. Replace them from the repository root.")
+        if file_stamp(body["file"]) != state.stamps[body["file"]]:
+            return False
+        if mode == "add":
+            keys = list(dict.fromkeys([*existing, *keys]))
+        db.execute(SCHEMA["comment_links"])
+        db.execute(
+            "INSERT INTO comment_links VALUES (?, ?) ON CONFLICT(comment_id) "
+            "DO UPDATE SET anchors=excluded.anchors", (number, json.dumps(keys)),
+        )
+        db.execute(
+            "UPDATE important_comments SET path=?, ranges=?, revision='' WHERE comment_id=?",
+            (prefix + body["file"], json.dumps([[body["first"], body["last"]]]), number),
+        )
+    return True
 
 
 @lru_cache(maxsize=64)
@@ -858,25 +982,26 @@ def local_sources(state: Snapshot, name: str, keys: set[Key]) -> SourceGroups:
     return groups
 
 
-def comment_sources(state: Snapshot, number: int) -> SourceGroups:
+def comment_sources(state: Snapshot, number: int, *, original: bool = False) -> SourceGroups:
     """Reconstruct from the reviewed snapshot or the individual blame origins."""
-    index = comment_index(review_path())
+    index = comment_index(review_path(), original=original)
     groups: SourceGroups = {}
-    local: dict[str, set[Key]] = {}
+    local: dict[tuple[str, str], set[Key]] = {}
     revision = ""
     for comment, name, key in scoped_anchors(index):
         if comment.id != number:
             continue
-        revision = comment.revision
+        revision = "" if comment.relinked else comment.revision
         sha, _, line = key
         if sha.startswith("local:"):
-            local.setdefault(name, set()).add(key)
+            local.setdefault((name, sha.split(":")[1]), set()).add(key)
         else:
             groups.setdefault((sha, name), []).append(line)
     if not groups and not local:
         raise FileNotFoundError
-    for name, keys in local.items():
-        groups.update(local_sources(state, name, keys))
+    for (name, _), keys in local.items():
+        for source, numbers in local_sources(state, name, keys).items():
+            groups.setdefault(source, []).extend(numbers)
 
     # A selection may span several blame commits or predate a rename. Recover
     # its positions in the actual reviewed version when those keys still match.
@@ -887,14 +1012,14 @@ def comment_sources(state: Snapshot, number: int) -> SourceGroups:
             recovered: SourceGroups = {}
             for sha, name in groups:
                 require_commit(state.head, sha)
-                original = renamed_path(sha, reviewed, name)
-                if not original or (revision, original) in recovered:
+                reviewed_name = renamed_path(sha, reviewed, name)
+                if not reviewed_name or (revision, reviewed_name) in recovered:
                     continue
-                data = view_source(reviewed, original)
+                data = view_source(reviewed, reviewed_name)
                 if isinstance(data, Blame):
                     for n, origin in enumerate(data.origins, 1):
                         if any(c.id == number for c in index.anchors.get(origin.key, ())):
-                            recovered.setdefault((revision, original), []).append(n)
+                            recovered.setdefault((revision, reviewed_name), []).append(n)
             if sum(map(len, recovered.values())) == sum(map(len, groups.values())):
                 return recovered
         except (FileNotFoundError, subprocess.SubprocessError):
@@ -903,11 +1028,12 @@ def comment_sources(state: Snapshot, number: int) -> SourceGroups:
 
 
 def comment_context(
-    state: Snapshot, number: int, compare: str = "", *, expanded: bool = False
+    state: Snapshot, number: int, compare: str = "", *, expanded: bool = False,
+    original: bool = False,
 ) -> list[dict]:
     root = Path.cwd()
     radius = 20 if expanded else 2
-    groups = comment_sources(state, number)
+    groups = comment_sources(state, number, original=original)
     target = revision_view(root, state.head, compare) if compare else state
     sections = []
     for (base, name), numbers in groups.items():
@@ -919,10 +1045,10 @@ def comment_context(
                 section["after"] = {"file": name, "revision": compare}
             continue
         try:
-            original = revision_view(root, state.head, base)
-            if name not in original.names:
+            before_view = revision_view(root, state.head, base)
+            if name not in before_view.names:
                 raise FileNotFoundError
-            before = view_source(original, name)
+            before = view_source(before_view, name)
             if isinstance(before, str):
                 section["message"] = before
                 continue
@@ -993,13 +1119,15 @@ def tree_counts(
         return counts
 
 
-def source(name: str, state: View | None = None) -> tuple[str, int | None, int]:
+def source(
+    name: str, state: View | None = None, *, removed: dict[int, Key] | None = None
+) -> tuple[str, int | None, int]:
     path = Path(name)
     result = view_source(state, name) if state else parsed(name, git("rev-parse", "HEAD"))
     if isinstance(result, str):
         return f"<p>{result}</p>", None, 0
     text, origins = result
-    read = read_marks(review_path())
+    read = decisions.read(review_path(), "removed" if removed is not None else "live")
     if not origins:
         return "<p>Empty file.</p>", 0, 0
     try:
@@ -1023,13 +1151,18 @@ def source(name: str, state: View | None = None) -> tuple[str, int | None, int]:
             else f"{origin.subject} · {sha} · {filename}:{original}"
         )
         badge = ""
-        if origin.ai:
-            marked = origin.key in read
+        target = removed.get(n) if removed is not None else origin.key if origin.ai else None
+        if target:
+            marked = target in read
             count += not marked
             kind = "read" if marked else "ai"
-            key = escape(json.dumps(origin.key))
+            if removed is not None:
+                kind += " removed"
+                sha = target[0]
+                label = f'<span class="hash">{sha[:8]}</span>'
+                title = f"Deleted by {sha} · {name}:{n}"
             badge = (
-                f'<button class="mark" data-origin="{key}" aria-pressed="{str(marked).lower()}" '
+                f'<button class="mark" aria-pressed="{str(marked).lower()}" '
                 f'aria-label="Mark line {n} as read" aria-keyshortcuts="R" '
                 'title="Click AI or ✓, or press R to toggle review. Select code for multiple lines."></button>'
             )
@@ -1042,7 +1175,7 @@ def source(name: str, state: View | None = None) -> tuple[str, int | None, int]:
 
 
 @lru_cache(maxsize=2)
-def commit_graph(head: bytes) -> str:
+def history_records(head: bytes) -> list[str]:
     tip = head.decode().strip()
     log = git(
         "log",
@@ -1052,7 +1185,13 @@ def commit_graph(head: bytes) -> str:
         "--format=%H %P%x00%cI%x00%an%x00%s",
         tip,
     )
-    records = log.decode(errors="replace").rstrip("\n").split("\n")
+    return log.decode(errors="replace").rstrip("\n").split("\n")
+
+
+@lru_cache(maxsize=2)
+def commit_graph(head: bytes) -> str:
+    records = history_records(head)
+    tip = head.decode().strip()
     # Walk backwards from HEAD. Reserve a lane until its parent appears,
     # keeping the first parent on the same lane whenever possible.
     lanes: list[str | None] = [tip]
@@ -1080,7 +1219,7 @@ def commit_graph(head: bytes) -> str:
         nodes.append(
             f'<circle id="commit-{sha}" class="{kind}" cx="{x}" cy="{y}" r="6" '
             f'tabindex="-1" role="button" aria-controls="git" aria-label="{escape(label)}" '
-            f'data-author="{escape(author)}" data-time="{timestamp}" '
+            f'data-author="{escape(author)}" data-time="{timestamp}" data-parents="{" ".join(parents)}" '
             f'data-message="{escape(subject)}"/>'
         )
 
@@ -1144,11 +1283,316 @@ def commit_details(head: bytes, sha: str) -> dict[str, object]:
     return {**details, "files": changed_files(sha, details["parents"])}
 
 
-def page(selected: str | None, state: View | None = None) -> str:
+@lru_cache(maxsize=256)
+def change_set(root: Path, sha: str) -> tuple[str, list[dict]]:
+    parent = git("show", "-s", "--no-show-signature", "--format=%P", sha, "--").decode().split()
+    first = parent[0] if parent else ""
+    return first, changed_files(sha, first)
+
+
+@lru_cache(maxsize=512)
+def file_hunks(root: Path, sha: str, parent: str, name: str, old: str) -> list[worklist.Hunk]:
+    paths = [name] if old == name else [old, name]
+    return worklist.hunks(git(
+        "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--relative",
+        "-M", "--unified=0", parent, sha, "--", *paths,
+    ))
+
+
+class Removal(NamedTuple):
+    commit: str
+    parent: str
+    name: str
+    start: int
+    count: int
+    after: int
+    new_name: str
+
+
+@lru_cache(maxsize=4)
+def removal_index(root: Path, head: bytes) -> tuple[list[Removal], list[str]]:
+    """Deletions without replacement have no surviving origin to review."""
+    result = []
+    unavailable = []
+    for record in history_records(head):
+        ids, _, _, subject = record.split("\0", 3)
+        sha, *parents = ids.split()
+        if not ai_subject(subject) or not parents:
+            continue
+        parent, changes = change_set(root, sha)
+        before = revision_view(root, head, parent)
+        after = revision_view(root, head, sha)
+        for change in changes:
+            if change["status"] not in {"M", "D", "R"}:
+                continue
+            name = change["path"]
+            old = change.get("from", name)
+            if old not in before.names:
+                continue
+            deleted = change["status"] == "D"
+            if not deleted and name not in after.names:
+                continue
+            if before.blobs[old][1] > PREVIEW_LIMIT or (
+                not deleted and after.blobs[name][1] > PREVIEW_LIMIT
+            ):
+                unavailable.append(old)
+                continue
+            hunks = file_hunks(root, sha, parent, name, old)
+            if not hunks and before.blobs[old][1] and (deleted or before.blobs[old] != after.blobs[name]):
+                # A binary diff has no hunk headers. Do not report complete
+                # coverage for an uninspectable deletion or replacement.
+                unavailable.append(old)
+            for hunk in hunks:
+                if not hunk.new_count and hunk.old_count:
+                    result.append(Removal(
+                        sha, parent, old, hunk.old_start, hunk.old_count,
+                        hunk.new_start, "" if deleted else name,
+                    ))
+    return result, unavailable
+
+
+def removed_keys(item: Removal, prefix: str) -> dict[int, Key]:
+    return {
+        n: (item.commit, prefix + item.name, n)
+        for n in range(item.start, item.start + item.count)
+    }
+
+
+def removals_for(state: View, name: str, commit: str) -> dict[int, Key]:
+    if not isinstance(state, Revision) or name not in state.names:
+        raise FileNotFoundError
+    prefix = repository_prefix()
+    keys = {}
+    for item in removal_index(Path.cwd(), state.head)[0]:
+        if (item.commit, item.parent, item.name) == (commit, state.version, name):
+            keys.update(removed_keys(item, prefix))
+    if not keys:
+        raise FileNotFoundError
+    return keys
+
+
+def queue_data(state: Snapshot, lane: str) -> dict:
+    """Read the committed snapshot so a local edit can't hide merged work."""
+    if lane not in decisions.TABLES:
+        raise FileNotFoundError
+    root = Path.cwd()
+    tip = state.head.decode().strip()
+    path = review_path()
+    warning = schema_warning(path)
+    if warning:
+        return {"warning": warning}
+    version = review_version()
+    read = decisions.read(path, lane)
+    items = []
+    unavailable = []
+    if lane == "removed":
+        prefix = repository_prefix()
+        removals, skipped = removal_index(root, state.head)
+        unavailable.extend(skipped)
+        for item in removals:
+            view = revision_view(root, state.head, item.parent)
+            data = view_source(view, item.name)
+            if isinstance(data, str):
+                unavailable.append(item.name)
+                continue
+            parts = worklist.pack(item.name, data, removed_keys(item, prefix), read, removed_by=item.commit)
+            for part in parts:
+                part.update(rev=item.parent, after=item.after, newFile=item.new_name)
+            items.extend(parts)
+    else:
+        view = revision_view(root, state.head, tip)
+
+        def summarize(name):
+            try:
+                data = view_source(view, name)
+                if isinstance(data, str):
+                    return None
+                targets = {n: o.key for n, o in enumerate(data.origins, 1) if o.ai}
+                return worklist.pack(name, data, targets, read)
+            except (OSError, subprocess.SubprocessError):
+                return None
+
+        names = sorted(view.names)
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            for name, parts in zip(names, pool.map(summarize, names), strict=True):
+                if parts is None:
+                    unavailable.append(name)
+                else:
+                    items.extend(parts)
+    return {
+        "head": tip, "lane": lane, "marks": version, "items": items,
+        "unavailable": sorted(set(unavailable)),
+        "activity": decisions.activity(path, workspace_id()),
+    }
+
+
+def document_data(state: View, name: str, removal: str) -> dict:
+    if name not in state.names:
+        raise FileNotFoundError
+    removed = removals_for(state, name, removal) if removal else None
+    body, count, pending = source(name, state, removed=removed)
+    data = view_source(state, name)
+    tip = state.version if isinstance(state, Revision) else state.head.decode().strip()
+    comments = [] if isinstance(data, str) else file_comments(
+        comment_index(review_path()), data, name, tip
+    )
+    return {"html": body, "total": count, "pending": pending, "comments": comments}
+
+
+def decision(state: View, body: dict) -> int:
+    """A client sends explicit visible line ranges, never arbitrary origin keys."""
+    name, ranges, value = body["file"], body["ranges"], body["read"]
+    removal = body.get("removal", "")
+    if not (
+        isinstance(name, str) and isinstance(removal, str) and type(value) is bool
+        and isinstance(ranges, list) and ranges
+    ):
+        raise ValueError
+    if name not in state.names or body.get("version") != state.version:
+        raise decisions.Conflict("The file changed. Refresh to check the current lines.")
+    if "head" in body and (
+        body["head"] != state.head.decode().strip() or git("rev-parse", "HEAD") != state.head
+    ):
+        raise decisions.Conflict("HEAD changed. Refresh your queue before marking this section.")
+    if isinstance(state, Snapshot) and (
+        file_stamp(name) != state.stamps[name] or git("rev-parse", "HEAD") != state.head
+        or name not in tracked_files(name)
+    ):
+        raise decisions.Conflict("The file changed. Refresh to check the current lines.")
+    data = view_source(state, name)
+    if isinstance(data, str):
+        raise TypeError
+    deleted = removals_for(state, name, removal) if removal else None
+    keys = []
+    last = 0
+    for pair in ranges:
+        if not (
+            isinstance(pair, list) and len(pair) == 2 and all(type(n) is int for n in pair)
+            and last < pair[0] <= pair[1] <= len(data.origins)
+        ):
+            raise ValueError
+        first, last = pair
+        for n in range(first, last + 1):
+            if deleted is not None and n in deleted:
+                keys.append(deleted[n])
+            elif deleted is None and data.origins[n - 1].ai:
+                keys.append(data.origins[n - 1].key)
+            else:
+                raise ValueError
+    if isinstance(state, Snapshot) and file_stamp(name) != state.stamps[name]:
+        raise decisions.Conflict("The file changed during review. Refresh and try again.")
+    revision = state.version if isinstance(state, Revision) else ""
+    return decisions.record(
+        review_path(), workspace_id(), "removed" if removal else "live",
+        name, revision, ranges[0][0], keys, value,
+    )
+
+
+def blob_lines(view: Revision, name: str) -> list[str]:
+    if name not in view.names or view.blobs[name][1] > PREVIEW_LIMIT:
+        raise FileNotFoundError
+    content = git("cat-file", "blob", view.blobs[name][0])
+    if b"\0" in content:
+        raise FileNotFoundError
+    # Match Git's LF-based numbering, including a final line without a newline.
+    if not content:
+        return []
+    return [line.removesuffix(b"\r").decode(errors="replace")
+            for line in content.removesuffix(b"\n").split(b"\n")]
+
+
+def original_changes(state: View, name: str, lines: str, removal: str = "") -> list[dict]:
+    if name not in state.names or not re.fullmatch(r"[0-9]{1,9}(,[0-9]{1,9}){0,99}", lines):
+        raise FileNotFoundError
+    root = Path.cwd()
+    prefix = repository_prefix()
+    data = view_source(state, name)
+    if isinstance(data, str):
+        raise FileNotFoundError
+    removed = removals_for(state, name, removal) if removal else {}
+    # Map original line numbers back to this snapshot, even after renames
+    # and later insertions. A deletion is read in the unmodified parent.
+    groups: dict[tuple[str, str], dict[int, int]] = {}
+    for n in map(int, lines.split(",")):
+        if not 1 <= n <= len(data.origins):
+            raise FileNotFoundError
+        if removal:
+            if n not in removed:
+                raise FileNotFoundError
+            groups.setdefault((removal, name), {})[n] = n
+        else:
+            origin = data.origins[n - 1]
+            sha, path, line = origin.key
+            if not origin.ai or not path.startswith(prefix):
+                continue
+            groups.setdefault((sha, path.removeprefix(prefix)), {})[line] = n
+    result = []
+    for (sha, path), locations in groups.items():
+        require_commit(state.head, sha)
+        parent, changes = change_set(root, sha)
+        change = next((c for c in changes if (
+            c.get("from", c["path"]) if removal else c["path"]
+        ) == path), None)
+        if not change:
+            continue
+        new = change["path"]
+        old = change.get("from", new)
+        added = not parent or change["status"] == "A"
+        deleted = change["status"] == "D"
+        before = [] if added else blob_lines(revision_view(root, state.head, parent), old)
+        after = [] if deleted else blob_lines(revision_view(root, state.head, sha), new)
+        hunks = ([worklist.Hunk(0, 0, 1, len(after))] if added
+                 else file_hunks(root, sha, parent, new, old))
+        rows = worklist.patch_rows(hunks, before, after, set(locations), bool(removal))
+        if rows:
+            result.append({
+                "commit": sha, "parent": parent, "file": "" if deleted else new,
+                "oldFile": "" if added else old, "rows": rows, "locations": locations,
+            })
+    return result
+
+
+def references(state: View, query: str, current: str) -> dict:
+    """Literal search, constrained to regular previewable files in this snapshot."""
+    if not isinstance(state, Revision) or not 1 <= len(query.strip()) <= 200 or re.search(r"[\0\r\n]", query):
+        raise FileNotFoundError
+    try:
+        output = git(
+            "grep", "--no-textconv", "-l", "-z", "-I", "-F", "-e", query,
+            state.version, "--", ".",
+        )
+    except subprocess.CalledProcessError as error:
+        if error.returncode != 1:
+            raise
+        output = b""
+    names = [
+        path.removeprefix(state.version + ":")
+        for path in output.decode(errors="surrogateescape").split("\0") if path
+    ]
+    names = [name for name in names if name in state.names and state.blobs[name][1] <= PREVIEW_LIMIT]
+    names.sort(key=lambda name: (name == current, worklist.category(name) != "Tests", name))
+    matches = []
+    for name in names[:40]:
+        try:
+            lines = blob_lines(state, name)
+        except FileNotFoundError:
+            continue
+        found = [n for n, text in enumerate(lines, 1) if query in text]
+        if found:
+            matches.append({
+                "file": name, "kind": worklist.category(name), "total": len(found),
+                "hits": [[n, max(1, n - 4), lines[max(0, n - 5):n + 4]] for n in found[:8]],
+            })
+    return {"files": len(names), "matches": matches}
+
+
+def page(selected: str | None, state: View | None = None, panel: str = "files") -> str:
     state = state or snapshot()
     names = list(state.names)
     revision = state.version if isinstance(state, Revision) else ""
-    if selected is None:
+    if panel == "review":
+        selected = ""
+    elif selected is None:
         selected = "README.md" if "README.md" in names else min(names, default="")
     elif selected not in names:
         raise FileNotFoundError
@@ -1158,7 +1602,8 @@ def page(selected: str | None, state: View | None = None) -> str:
         content, total, count = (
             source(selected, state)
             if selected
-            else ("<p>No tracked files here.</p>", 0, 0)
+            else ("<p>Finding changes to review…</p>" if panel == "review"
+                  else "<p>No tracked files here.</p>", 0, 0)
         )
     except sqlite3.Error:
         if not warning:
@@ -1166,13 +1611,17 @@ def page(selected: str | None, state: View | None = None) -> str:
         content, total, count = "<p>Could not read review marks.</p>", None, 0
     parent, _, leaf = selected.rpartition("/")
     return PAGE.substitute(
+        panel=panel if panel in {"files", "git", "comments", "review", "session"} else "files",
+        workspace=workspace_id(),
+        prefix=escape(repository_prefix()),
+        head=state.head.decode().strip(),
         version=state.version,
         marks=marks,
         schema_alert=f'<div id="schema-alert" role="alert">{escape(warning)}</div>' if warning else "",
         root=escape(Path.cwd().name),
         branch=revision[:8] if isinstance(state, Revision) else escape(state.branch or "Detached HEAD"),
         revision=revision,
-        working_link=f'<a id="working" href="?{urlencode({"prefer": selected})}">Working tree</a>' if revision else "",
+        working_link=f'<a id="working" href="?{urlencode({"prefer": selected, "view": "files"})}">Working tree</a>' if revision else "",
         tree=tree(names, selected, revision=revision),
         parent=escape(parent.replace("/", " / ") + " / " if parent else ""),
         leaf=escape(leaf or "Source Reviewer"),
@@ -1225,7 +1674,14 @@ def mark(
         ):
             return False
         keys = [o.key for o in data.origins[first - 1 : last] if o.ai]
-    set_read(review_path(), keys, read)
+    # A pre-update tab can still submit the old clicked-origin protocol.
+    # Record the exact difference in the same journal as current clients.
+    path = review_path()
+    existing = read_marks(path)
+    changed = [item for item in keys if (item in existing) != read]
+    if changed:
+        revision = state.version if isinstance(state, Revision) else ""
+        decisions.record(path, workspace_id(), "live", name, revision, line, changed, read)
     return True
 
 
@@ -1262,7 +1718,10 @@ class Handler(BaseHTTPRequestHandler):
         return self.headers.get("Host") in {f"127.0.0.1:{port}", f"localhost:{port}"}
 
     def do_POST(self) -> None:
-        if self.path not in ("/review", "/comments", "/comments/status", "/comments/edit", "/comments/delete", "/comments/important"):
+        if self.path not in (
+            "/review", "/decision", "/undo", "/comments", "/comments/status",
+            "/comments/edit", "/comments/delete", "/comments/important", "/comments/link",
+        ):
             self.send_error(404)
             return
         if (
@@ -1278,19 +1737,34 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError
             body = json.loads(self.rfile.read(size))
             if not isinstance(body, dict):
-                raise ValueError
+                raise TypeError
             assert isinstance(self.server, ReviewServer)
             revision = body.get("rev", "")
             if not isinstance(revision, str):
-                raise ValueError
+                raise TypeError
             state = self.server.state
             if revision:
                 state = revision_view(Path.cwd(), state.head, revision)
+            previous = review_version()
+            if self.path in ("/decision", "/undo"):
+                if warning := schema_warning(review_path()):
+                    raise decisions.Conflict(warning)
+                if self.path == "/decision":
+                    action = {"id": decision(state, body)}
+                else:
+                    action = decisions.undo(review_path(), workspace_id(), body["id"])
+                self.respond("application/json", json.dumps({
+                    "marks": review_version(), "previous": previous, "action": action,
+                    "activity": decisions.activity(review_path(), workspace_id()),
+                }))
+                return
             if self.path.startswith("/comments"):
                 if self.path == "/comments/status":
                     saved = resolve_comment(body["id"], body["resolved"], body.get("original"))
                 elif self.path == "/comments/important":
                     saved = set_important(state, body)
+                elif self.path == "/comments/link":
+                    saved = link_comment(state, body)
                 elif self.path == "/comments/delete":
                     saved = delete_comment(body["id"], body["original"])
                 elif self.path == "/comments/edit":
@@ -1300,7 +1774,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not saved:
                     self.send_error(409, "Selected lines changed")
                     return
-                self.respond("application/json", json.dumps({"marks": review_version()}))
+                self.respond("application/json", json.dumps({"marks": review_version(), "previous": previous}))
                 return
             name, line, key, read = (
                 body["file"],
@@ -1328,6 +1802,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_error(409, "Line attribution changed")
                 return
             self.respond("application/json", json.dumps({"marks": review_version()}))
+        except decisions.Conflict as error:
+            self.respond("application/json", json.dumps({"error": str(error)}), 409)
         except (ValueError, TypeError, KeyError, FileNotFoundError):
             self.send_error(400)
         except (OSError, sqlite3.Error, subprocess.SubprocessError):
@@ -1340,7 +1816,10 @@ class Handler(BaseHTTPRequestHandler):
         url = urlsplit(self.path)
         if url.path in ASSETS:
             mime, body = ASSETS[url.path]
-        elif url.path in ("/", "/counts", "/version", "/commit", "/comments/context"):
+        elif url.path in (
+            "/", "/counts", "/version", "/commit", "/comments/context",
+            "/queue", "/document", "/delta", "/references", "/activity",
+        ):
             try:
                 assert isinstance(self.server, ReviewServer)
                 state = self.server.state
@@ -1348,13 +1827,28 @@ class Handler(BaseHTTPRequestHandler):
                 revision = query.get("rev", [""])[0]
                 if revision:
                     state = revision_view(Path.cwd(), state.head, revision)
-                if url.path == "/version":
+                name = query.get("file", [""])[0]
+                removal = query.get("removal", [""])[0]
+                mime = "application/json"
+                if url.path == "/queue":
+                    body = json.dumps(queue_data(self.server.state, query.get("lane", ["live"])[0]))
+                elif url.path == "/document":
+                    body = json.dumps(document_data(state, name, removal))
+                elif url.path == "/delta":
+                    body = json.dumps(original_changes(state, name, query.get("lines", [""])[0], removal))
+                elif url.path == "/references":
+                    body = json.dumps(references(state, query.get("q", [""])[0], name))
+                elif url.path == "/activity":
+                    body = json.dumps(decisions.activity(review_path(), workspace_id()))
+                elif url.path == "/version":
                     name = query.get("file", [""])[0]
                     mime, body = (
                         "application/json",
                         json.dumps(
                             {
                                 "version": state.version,
+                                "head": state.head.decode().strip(),
+                                "branch": self.server.state.branch,
                                 "exists": name in state.names,
                                 "marks": review_version(),
                             }
@@ -1369,7 +1863,8 @@ class Handler(BaseHTTPRequestHandler):
                         raise FileNotFoundError
                     target = query.get("compare", [""])[0]
                     sections = comment_context(
-                        self.server.state, int(raw_id), target, expanded=query.get("more") == ["1"]
+                        self.server.state, int(raw_id), target, expanded=query.get("more") == ["1"],
+                        original=query.get("original") == ["1"],
                     )
                     mime, body = "application/json", json.dumps(sections)
                 elif url.path == "/counts":
@@ -1388,7 +1883,12 @@ class Handler(BaseHTTPRequestHandler):
                     preferred = query.get("prefer", [None])[0]
                     if not selected and preferred in state.names:
                         selected = preferred
-                    body = page(selected, state)
+                    panel = query.get("view", [""])[0]
+                    if not panel:
+                        panel = "files" if selected or revision or preferred else "review"
+                    if panel == "review" and revision:
+                        panel = "files"
+                    body = page(selected, state, panel)
             except FileNotFoundError:
                 self.send_error(404, "File not found in this directory")
                 return
@@ -1400,9 +1900,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         self.respond(mime, body)
 
-    def respond(self, mime: str, body: str) -> None:
+    def respond(self, mime: str, body: str, status: int = 200) -> None:
         data = body.encode(errors="replace")
-        self.send_response(200)
+        self.send_response(status)
         self.send_header("Content-Type", f"{mime}; charset=utf-8")
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")

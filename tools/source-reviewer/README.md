@@ -1,190 +1,320 @@
 # Source Reviewer
 
-To review the whole repository, start in its root directory.
+Review AI-authored code after it lands. Collect whole files as you explore
+the repository, or let the reviewer plan a batch of changes. Both workflows
+share review marks and comments. Reviewing a line means you have read it.
+You can still have an open question about it.
+
+From the repository root, run
 
 ```sh
 uv run tools/source-reviewer/server.py
 ```
 
-Open [127.0.0.1:8765](http://127.0.0.1:8765/). Use `--port 9000` to change
-the port. Stop with Ctrl+C. To browse just a subtree, launch the same
-script from that directory.
+Open [127.0.0.1:8765](http://127.0.0.1:8765/). Use `--port 9000` for another
+port. Stop with Ctrl+C. The directory you start in sets the review scope.
+For example, to review only one package, run
 
 ```sh
 cd packages/llm-client
 uv run ../../tools/source-reviewer/server.py
 ```
 
-- Use the folder button or **Ctrl+Shift+E** to toggle the file browser.
-  Use the branch button or **Ctrl+Shift+G** for Git. Each shortcut opens
-  its view or collapses the sidebar if that view is already open.
-  Drag the right edge or focus the divider and press the left or right arrow key to resize it.
-- Use **#** to hide or show commit hashes. Review buttons and **Local** stay
-  visible. The browser remembers the width, desktop sidebar visibility and
-  hash setting. On small screens the file browser starts closed.
-- Toggle **History** with **Ctrl+Shift+M** or its heading. The browser remembers
-  this setting. The graph shows commits reachable from HEAD across the repository,
-  oldest on the left, with parents before children. Amber means `[AI]`, slate
-  means other commits. Blue rings identify the commits behind the cursor,
-  selected lines or dragged text. Local edits have no commit.
-  Hover a node or Tab into the graph and use **←** and **→** to see the
-  subject, author, short hash and local commit time. Click a node or press
-  **Enter** or **Space** on it to open Git with the full message, author,
-  committer, timestamps, hash and parents. Git starts at HEAD and remembers
-  the last inspected commit in the tab.
-- Click the short or full commit hash in Git to browse that revision. The
-  header shows the revision and a **Working tree** link to return to local
-  files. Switching views keeps the current path if available, otherwise
-  opens README.md or the first file. The revision is part of the URL, so
-  different tabs can browse different snapshots. Selecting another graph
-  node only changes the details until you click its hash.
-- **Changed files** lists changes under the launch directory, comparing merges
-  with their first parent. Click a path to open it in the active view.
-  **Lines** and **File %** share the file explorer setting and cover the whole
-  file. **Commit %** shows the share of AI lines attributed to the selected
-  commit in that file that remain unreviewed. For example, reviewing 3 of
-  its 4 lines leaves 25%. A dash means no applicable lines or no preview.
-  To include lines replaced by later edits, browse the commit itself.
-- Press `/` to search file paths and Enter to open the first match.
-- **Unreviewed only** keeps files with at least one amber line and hides
-  folders with no matching files. It works alongside file search.
-- **Lines / %** switches between unreviewed line counts and their share of
-  total lines. Folder percentages use all previewable lines below the folder,
-  including files hidden by the filter. Hover a number for the exact totals.
-  Both settings persist in the browser.
-- Amber lines come from commits whose subjects start with `[AI]`.
-  Drag across the code, then click **AI** within the selection to mark
-  its AI lines read or **✓** to mark them unread. Partial lines and blank
-  lines between the endpoints count. Local edits and other commits stay unchanged.
-  Clicking either tag outside the selection affects only that line.
-  The arrows jump between contiguous unread sections.
-- Click a line to place the cursor, or use **↑** and **↓** to move from
-  the first line or a linked line. Hold **Shift** while moving to extend or
-  shrink a selection. A plain arrow key returns to a single line.
-- Press **R** to toggle review on the cursor line or selection. If any AI
-  lines in the selection are unread, **R** marks them read. Otherwise it
-  marks them unread. Dragged text takes priority. Before placing the cursor
-  or after pressing **Esc**, **R** works on the line under the pointer.
-- Blue **Local** lines are uncommitted. Hover a hash to see the subject
-  and original location. Click a line number for a link.
+The server needs Python 3.12 or newer. uv provides Pygments and watchfiles.
+There is no frontend build. Restart the server after changing the reviewer
+itself so it serves the new templates and scripts.
 
-## Comments
+## Build a file queue
 
-- Click a line, drag across code, use **Shift+↑/↓**, or press **Ctrl+A** for
-  the entire file. Press **C** or click the comment button beside **#**.
-  If the selection overlaps comments, use **↑/↓** and **Enter** to edit one
-  or **A** to add another. Save with **Ctrl+Enter** or cancel with **Esc**.
-  A purple mark identifies lines with pending comments.
-- **Ctrl+Shift+Y** or the speech bubble beside Git toggles the comments
-  sidebar. The shortcut focuses the first **Edit** or **Compare** button when available.
-  Use **Edit** to change the text without moving the comment or changing
-  its status. **Delete** asks for confirmation and removes the comment
-  from every revision. Choose **All surviving comments** under the launch
-  directory or **Current file**.
-  In a historical view, **Written at this commit** limits the list to
-  comments created while browsing that revision. A location links to the
-  first surviving line.
-- Click **☆** to mark a comment important. **Show important outside scope**
-  is on by default and remembers your preference. It adds a separate group for
-  starred comments outside the selected scope, including those whose lines are
-  gone. In-scope comments always appear normally. If no lines survive, the
-  saved path and line numbers are labeled as they were when starred.
+Use **Files** for a two-pass review. First follow the structure of the
+repository and collect paths. Then read the files in the order you chose.
+
+1. In **Files**, use the **Add to** menu to choose a list or **+ New** to
+   name one. A **Reading list** is ready for the first file. Create separate
+   queues for different tasks. A file can belong to several queues.
+2. Press **A** or click **Queue file** to add the current file. The reader
+   stays in place. Press **A** again to remove it. Use **+** beside a path
+   to queue an unopened file. The same control is available in a commit’s
+   changed files and **T** reference results while browsing. Search with
+   **/** and press **Shift+Enter** to add the first match and select the
+   query for your next search.
+3. When reading a README, try **Linked files**. It lists recognized Markdown
+   links, reference definitions and inline code paths that match tracked
+   files in this tree. You can queue them individually or all at once.
+   Duplicate paths are skipped. External links are never fetched.
+4. **View queue** opens the list beside the current file. The queue count
+   includes files with no unreviewed AI lines. Use the arrows to reorder
+   files, **×** to remove one, or **Clear queue** to empty just this list.
+   Clearing or deleting a queue requires confirmation.
+5. Choose **Start review** or click a queued path. The reader opens the full
+   working file, including local edits. Use **[** and **]** to move between
+   files. Missing paths remain visible and are skipped. Choose **Done & next**
+   or press **Shift+Enter** in the reader to remove the current file and open
+   the next available one. Only explicit review actions such as **R** change
+   line marks.
+
+Use the menu at the top of **Queue** to switch between a named list and
+**Automated · HEAD**. Each file queue remembers its last file, line cursor
+and scroll position. **Resume** returns there after a detour. If the file
+has changed, double-check the restored line number. Browsing a historical
+snapshot uses its own file queues for that revision.
+
+## Review an automated batch
+
+The automated queue opens on committed code at HEAD. Local edits can’t cover up a
+change you still need to read. The counts are outstanding lines across the
+launch directory. The progress bar tracks just your current batch.
+
+1. Start with the highlighted section or press **P** to plan a different
+   batch. The default aims for 100 pending lines and finishes the last
+   section, so the actual size can be a little larger.
+2. Read the highlighted lines. **F** shows them in the full file. **D**
+   shows the original patch, including code it replaced. Click an underlined
+   patch number to return to that exact line in the section. Click the commit
+   subject to see the messages behind the section.
+3. Use **T** to look for tests and references. It searches for selected text
+   or the section’s symbol. You can enter any literal phrase. Results are
+   case sensitive, put tests first, and show up to 8 hits per file in the
+   first 40 files. File links open the matching revision in a new tab.
+4. Press **E** to review the remaining highlighted lines and advance. When
+   the button says **Read on**, E pages through the section without marking
+   anything. **R** toggles just a line or selection. **S** saves pending
+   lines for later. **U** undoes the latest review action, even after a reload.
+5. At the end, continue with the same filters, revisit saved sections or plan
+   another batch. You can stop at any point. Review marks are saved as you go.
+
+### What enters the queue
+
+**Live code** follows Git blame. A line enters when its originating commit
+subject starts with `[AI]`. The reviewer groups neighboring changes in file
+order, including lines from multiple commits. It uses Python definitions
+and statement boundaries, common declaration patterns and document headings
+to keep sections readable. Sections span at most 24 lines. All eligible
+lines count, including whitespace. Context lines are for reading only,
+even in **Full file**. Open **Files** to review outside the batch.
+
+A replacement gets the identity of the new line. Superseded origins stop
+counting at HEAD, and their marks remain available in history. The Diff
+view shows excerpts from the introducing commits, including omitted-line
+counts and links to the complete files. If an origin is unavailable in
+this scope, switch to **Focus** to review the source.
+
+**Removals** covers a blind spot in blame. It finds zero-context Git diff
+hunks that deleted lines without adding replacements, including whole files,
+in reachable `[AI]` commits. You read the file as it was just before the
+deletion. The queue tracks these historical events independently, even if
+someone later restored the text. Reviewing them never marks the original
+lines read in a live or historical file. Merges are compared to their first
+parent. A mixed replacement hunk appears with its surviving additions
+in **Diff** and doesn’t get a separate deletion entry.
+
+### Choose what to read next
+
+- **P** or **/** opens the planner. Filter by path, file type or originating
+  commit. A path fragment matches anywhere. Click a result for an exact file.
+  Pick about 40, 100, 250 or all matching lines. A commit filter only
+  highlights that commit’s lines, even inside a mixed section.
+- **Most changed** starts with source, then configuration, tests and docs.
+  Within a group it favors files with more distinct pending AI commits,
+  then more unread lines. Other orders favor recent changes, older work,
+  short files or alphabetical paths. The file types are filename heuristics.
+- **J / K** moves between sections without changing marks. **S** sets aside
+  just the current plan’s pending targets. Open **saved for later** in the
+  queue to bring them back. They still count toward outstanding work.
+- Starting a different batch keeps one unfinished batch available under
+  **Resume**. Live code and removals have separate plans. A refresh keeps
+  sections whose Git origins still match. A surviving target keeps the
+  cursor through automatic refreshes. Changed sections return to the pool
+  for future batches, without awarding review credit.
+
+### Keep up with new commits
+
+The first queue visit sets a checkpoint at the current branch tip. After
+new commits arrive, use **since** in the sidebar to compare both queues.
+The comparison uses Git ancestry, so it includes older work newly brought
+in by a merge. Choose a queue to plan just that work. Counts include saved
+sections. The planner normally leaves these aside until you choose the
+saved-only filter.
+
+Open the activity chart at the bottom of the queue and choose **Branch
+checkpoint** to compare against any reachable commit. **Use current HEAD**
+and **Save checkpoint** move the baseline without changing any marks.
+After a history rewrite you can choose a new reachable checkpoint.
+
+Activity shows seven local calendar days of review actions in this
+workspace. Undo removes an action from the chart. Reopening and reviewing
+a line again records another review. Coverage below the chart measures
+the actual marks in each queue. Existing marks from before activity
+tracking count toward coverage and have no recorded date.
+
+## Keyboard and navigation
+
+Press **?** for the shortcut guide. The main keyboard actions are
+
+| Keys | Action |
+| --- | --- |
+| **Q** | Return to the queue or toggle its sidebar |
+| **A**, **Shift+Enter** | Toggle the open file in the selected queue, or add the first file search match |
+| **[**, **]** | Previous or next file while reading a file queue |
+| **Shift+Enter** in the reader | Finish a queued file without changing review marks |
+| **L** | Add the selected lines to a pinned comment |
+| **P**, **/** | Plan a batch in the queue |
+| **J**, **K** | Next or previous section, or unread block in Files |
+| **E**, **S**, **U** | Read on or review and advance, save for later, undo |
+| **F**, **D**, **T** | Full file, original diff, tests and references |
+| **↑**, **↓**, **Shift+↑/↓** | Move the cursor or extend and shrink a line selection |
+| **Ctrl+A**, **Esc** | Select all displayed source lines or clear the selection |
+| **R** | Toggle the cursor line, selected lines or hovered line |
+| **C**, **Ctrl+Enter** | Add or edit a comment, save it |
+| **Ctrl+Shift+E**, **Ctrl+Shift+G**, **Ctrl+Shift+Y** | Files, Commits, Comments |
+| **Ctrl+Shift+M** | Toggle the history graph |
+| **B**, **W**, **H** | Toggle sidebar, line wrapping, commit hashes |
+| **Z** | Maximize the reader or restore navigation |
+
+Click a line to set the cursor or drag to select text. **R** finishes the
+unread AI lines in a mixed selection. If all eligible lines are reviewed,
+it reopens them. Click **AI** or **✓** within a selection to choose the
+direction explicitly. Dragged text takes priority over the cursor. In Files,
+before placing a cursor or after **Esc**, R acts on the line under the mouse.
+Local edits and human-authored lines are excluded from review marks.
+
+## Browse files and history
+
+- [Files](http://127.0.0.1:8765/?view=files) reads the working tree,
+  including local edits. Press **/** to filter paths and **Enter** to open
+  the first match. **Unreviewed only** hides files with no pending lines.
+  Folder percentages include all previewable lines under that directory.
+  **Queue file** adds the path to the selected file queue without navigating.
+- A sidebar shortcut opens the requested view or collapses it if already
+  open. Drag the divider or focus it and use **← / →** to resize.
+- **Commits** lists reachable commits. Choose one to inspect its message,
+  changed files and metadata. **Lines** and **File %** cover the whole file
+  in the current view. **Commit %** covers the surviving AI lines from that
+  commit in that file. **Queue commit** targets that commit’s live code.
+- **History** shows parents before children, oldest at left. Amber nodes
+  indicate AI commits. Rings show origins of selected lines. Hover a node
+  or use **← / →** in the graph for details. Click or press **Enter** to
+  open that commit in the sidebar.
+- Click a short or full commit hash in the details to browse that snapshot.
+  The URL includes the revision. **Working tree** returns to local files.
+  Links retain the current path when possible. Git’s HEAD, index and working
+  files stay untouched. Text search uses the displayed commit, or HEAD when
+  browsing the working tree.
+
+## Follow up on comments
+
+- Select lines and press **C**. If another comment overlaps, use **↑ / ↓**
+  and **Enter** to edit it, or **A** to add another. Save with **Ctrl+Enter**.
+  Purple markers indicate pending comments. In a batch, notes are anchored
+  to the displayed snapshot, including the parent of a removal.
+- **Ctrl+Shift+Y** opens Comments. Choose surviving comments across the
+  directory or just the current file. When browsing history, **Written at
+  this commit** limits the list to comments created in that revision.
+  **Edit** retains the anchors. **Delete** requires confirmation and removes
+  a comment from every snapshot.
+- Star an important comment to keep it available after a rewrite.
+  **Show important outside scope** adds a separate group with the saved
+  path and range where necessary. In-scope stars appear normally.
 - Pending comments in scope start selected. Outside comments start unchecked.
-  Selecting **All** includes visible pending comments from both groups.
-  **None** clears the selection. **Resolve** excludes a
-  comment from export and **Reopen** makes it pending again.
-- **Export** opens a preview with repository-relative paths, line numbers
-  and the selected comments. **Copy** puts it on the clipboard. Historical
-  exports identify the commit because line numbers can differ locally.
+  **All** and **None** update the selection. **Resolve** excludes a comment
+  from export. **Reopen** makes it pending again.
+- **Export** previews repository-relative file paths, line numbers and the
+  selected text. Use **Copy** to hand it to an agent. Historical exports
+  identify the revision because line numbers can differ locally.
 
-### Verify comments after a change
+### Verify a possible fix
 
-In the working tree, open **Comments** with **Ctrl+Shift+Y** and click
-**N to verify** or choose **No surviving lines**. This lists comments under
-the launch directory that have lost every matching line, including starred
-comments. Pending comments come first. A partial match stays in the usual
-list with its surviving lines. The verification list is separate from export.
+In the queue, click **comments to verify**, or choose **No surviving
+lines** in working-tree Comments. This list includes starred and resolved
+comments that have lost every matching line. Partial matches stay in the
+usual list with their surviving lines. Verification is separate from export.
 
-1. Click **Compare**. Purple highlights the original lines. Green highlights
-   the nearby changed block in the working tree. If the lines were simply
-   removed, the reviewer shows surrounding code or indicates that the file
-   is gone. **More context** expands each excerpt from 2 to 20 lines on
-   each side. Click a file path to open the full file at that line in a new tab.
-2. When Git identifies commits that changed the lines, select one to see
-   the file immediately after that commit. Select **Working tree** to see
-   the current version again. These changes are clues for checking a fix.
-   No files are checked out and no comments are resolved automatically.
-3. Choose **Resolve** if the change addresses the comment. **Reopen**
-   returns it to pending. Use **←** and **→** for the previous and next
-   comments, and **Esc** to close. Resolved items remain accessible under
-   **No surviving lines** even when the pending count reaches zero.
+1. **Compare** shows original lines in purple and nearby changes in green.
+   A deletion shows the surrounding code or indicates the file is gone.
+   **More context** expands each side from 2 to 20 lines. File links open
+   the full file at the relevant line in another tab.
+2. When Git can identify the commits that changed the lines, choose one to
+   inspect the file immediately after it. Switch back to **Working tree** to
+   see its current state.
+3. Decide whether to **Resolve**, **Reopen**, or mark the comment important
+   with **☆**. You can star a comment in the list or in **Compare** even
+   after a file is deleted. Use **← / →** for the other comments.
 
-Comments follow Git blame origins across edits and renames. The reviewer
-loads the original file from the recorded revision when possible. For
-working-tree comments it uses the commits that introduced the lines, so
-one comment can have excerpts from several versions. History is limited to
-commits reachable from HEAD and files under the launch directory.
+### Link an important comment to new code
 
-Uncommitted lines use a text fingerprint, file path and occurrence number
-in the same worktree. The reviewer looks for matching text in later commits.
-Matching repeated lines is approximate, especially after a rename or reorder.
-If the text disappeared without ever being committed, the reviewer can show
-the comment and file path but cannot reconstruct that text.
+1. Choose **Important · pending** in working-tree Comments. This includes
+   starred comments with no matching lines. Click **Link lines** to pin one
+   above the reader in this tab. In **Compare**, **Link here…** takes you to
+   the corresponding working-tree block with the comment pinned.
+2. Browse files as usual. Click a line, extend with **Shift+↑/↓**, or drag
+   across code. **L** or **Add link** keeps all existing links and attaches
+   the selection. You can repeat this across files. **Replace…** asks for
+   confirmation before replacing the entire active set with the selection.
+3. Click the pinned text to check the comment and its locations. **Done**
+   unpins it and returns to the important list. The comment stays pending
+   until you resolve it. **Original** shows the initial comparison even
+   after you replace the links.
 
-## Read marks
+A comment appears once in the sidebar and export, with all its matching
+locations in the chosen scope. **Current file** includes only that file’s
+locations. A comment returns to **No surviving lines** when its last active
+line disappears. Saved locations with no surviving lines are labeled as such.
 
-The reviewer keeps a local overlay in `source-reviewer.sqlite3` inside
-Git's common directory. The first mark or comment creates the file. Linked
-worktrees and subdirectory launches share it. Separate clones have their
-own marks. To see the file location, run
-`git rev-parse --path-format=absolute --git-common-dir` and append
-`/source-reviewer.sqlite3`.
+Comments on committed lines follow blame origins. For working-tree
+comments, the original excerpts can come from several commits. Uncommitted
+lines use a text fingerprint, file path and occurrence number in the same
+worktree. Matching repeated text after a rename or reorder is approximate.
+Text that disappeared before being committed cannot be reconstructed.
 
-Each mark records the full commit SHA, original repository-relative path
-and original line number from Git blame. The path distinguishes lines in
-different files changed by the same commit. A mark follows a line through
-insertions and renames when Git preserves its origin. A rewritten commit
-with a new SHA gets a fresh review. The overlay stores comment text and line identities, without copying the source.
+## Storage and limits
 
-## Database schema checks
+- SQLite lives at `source-reviewer.sqlite3` in the directory printed by
+  `git rev-parse --path-format=absolute --git-common-dir`. Linked worktrees
+  and subtree launches share marks and comments. Separate clones are independent.
+  The browser remembers the layout, current and previous batches, deferred
+  targets and branch checkpoints locally for the current server origin.
+  Named file queues and bookmarks are also local to this browser, launch
+  directory and branch or historical snapshot. Queue membership uses paths.
+  Other tabs share the lists and can choose different active queues.
+- A live mark stores the full SHA, original repository path and line from
+  blame. A removal mark stores the deleting SHA, parent path and line.
+  Line moves and renames retain credit when Git preserves the origin.
+  Rewritten commits get fresh identities.
+- The server validates explicit ranges and records a whole review action in
+  one SQLite transaction. Undo restores only those identities and applies
+  to the latest action in the shared database when it belongs to this
+  workspace. A conflicting edit or stale undo is rejected.
+- The existing `marks`, `comments` and `important_comments` tables are
+  compatible. `review_actions`, `removal_marks` and `comment_links` are created
+  on first use. The original anchors stay in `comments`. When a comment is
+  linked again, `comment_links` holds its active anchors.
+  The journal stores compact ranges of origins, without source contents.
+  On startup and when loading the reviewer, existing tables are checked
+  read-only against `SCHEMA` in `server.py` and `decisions.py`. Absent tables
+  are normal. A mismatch produces a terminal warning and a banner. Back up
+  the database before a one-time migration. There is no automatic migration.
+- The server uses `git ls-tree`, `git blame` and commit diffs for snapshots.
+  Working-tree browsing uses the tracked files and current blame.
+  `watchfiles` monitors local files and Git metadata. Visible tabs poll
+  `/version` every 1.5 seconds for changes to HEAD, files and review data.
+- Only regular tracked files under the launch directory are previewed.
+  Binary files, files over 1 MiB, symlinks, submodules and conflicted index
+  entries have no working-tree preview. The queue covers previewable
+  committed text. Activity lists unavailable file previews. History is
+  limited to commits reachable from HEAD.
+- The server binds to IPv4 loopback without authentication. Other users on
+  the same machine may be able to reach it. Use it on a trusted machine.
 
-On startup and when loading a file, the reviewer checks existing table
-definitions against `SCHEMA` in `server.py`. A missing database or a table
-that has not yet been used is normal. A mismatch produces a terminal warning
-at startup and a banner in the reviewer. The check opens SQLite read-only.
+## Tests
 
-The reviewer does not migrate existing tables. If warned, back up the database
-and use the current definitions for a one-off migration. Verify the existing
-records and reload the page to confirm that the warning has cleared.
+Run from the repository root. The tests create disposable Git repositories
+and databases.
 
-## Refresh and caching
+```sh
+uv run --with pygments --with watchfiles tools/source-reviewer/test_server.py
+```
 
-Historical views use `git ls-tree` and revision-specific `git blame` to read
-commits reachable from HEAD under the launch directory. They leave the
-working tree, index and HEAD untouched. Review marks share the same database
-and line origins across historical and working views.
-
-The server builds the tracked file list at startup. `watchfiles` listens for
-filesystem events in the launch directory and Git metadata directories.
-An ordinary save, replacement or deletion updates only the affected paths.
-Index changes refresh the tracked file list. HEAD and branch changes update
-the repository snapshot, including in linked worktrees.
-
-The file view and tree share parsed blame in memory. An edit evicts the
-affected entry. A new HEAD invalidates the old history. Review clicks check
-the selected file again before saving. Marks update counts without invalidating
-blame.
-
-Visible tabs check `/version` every 1.5 seconds. This reads the in-memory
-version and the review database timestamp without walking the checkout.
-
-The server binds only to IPv4 loopback, has no authentication and provides
-read-only access to Git-tracked files under the launch directory. Other
-users on the same machine may be able to reach it. Symlinks, submodules,
-conflicted entries, binary files and files over 1 MiB have no preview.
-The tree shows `…` during the first scan and `—` where a count is unavailable.
-uv installs Pygments and watchfiles from the script metadata. No frontend
-build is needed.
-
-Run the tests from the repository root with
-`uv run --with pygments --with watchfiles tools/source-reviewer/test_server.py`.
+For the optional end-to-end suite, install Chromium or Google Chrome on
+your PATH, then run `uv run tools/source-reviewer/test_browser.py`.
+This script uses Playwright in its own uv environment and serves a temporary
+repository on a loopback port.

@@ -1,3 +1,11 @@
+const $ = selector => document.querySelector(selector);
+const page = document.body.dataset;
+const guided = page.panel === 'review';
+// Event handlers in the reader can run before the last deferred script
+// arrives. Keep the initial "no section" state available from first paint.
+let active = null;
+let ready = false;
+const params = new URLSearchParams(location.search);
 const nav = document.querySelector('nav');
 const input = document.querySelector('input[type=search]');
 const only = document.querySelector('#only');
@@ -7,14 +15,17 @@ let byCommit = new Map();
 let commitPercentage = localStorage.getItem('review.commitPercentage') === 'true';
 const folders = [...nav.querySelectorAll('details')];
 const links = [...nav.querySelectorAll('a')];
-const current = nav.querySelector('[aria-current]');
+let current = nav.querySelector('[aria-current]');
 const badge = document.querySelector('.count');
-const revision = document.body.dataset.revision;
+let revision = page.revision;
 const viewQuery = revision ? '?rev=' + revision : '';
 // A snapshot switch keeps the current file when available. Canonicalize
 // the fallback chosen by the server so links and refreshes keep that file.
 if (new URLSearchParams(location.search).has('prefer')) {
-  history.replaceState(null, '', (current?.href || '/' + viewQuery) + location.hash);
+  const actual = new URL(location.href);
+  actual.searchParams.delete('prefer');
+  if (current) actual.searchParams.set('file', current.title);
+  history.replaceState(null, '', actual);
 }
 let percentage = localStorage.getItem('review.unit') === 'percent';
 only.checked = localStorage.getItem('review.only') === 'true';
@@ -67,6 +78,7 @@ function renderCounts() {
     renderCount(item, item.dataset.path, commitPercentage ? item.dataset.sha : null);
   }
   badge.textContent = format(Number(badge.dataset.count), Number(badge.dataset.total)) + ' unreviewed';
+  document.dispatchEvent(new Event('reviewcounts'));
 }
 
 input.addEventListener('input', filterTree);
@@ -97,6 +109,7 @@ async function loadCounts(initial = false) {
     counts = new Map(Object.entries(data.counts));
     byCommit = new Map(Object.entries(data.byCommit));
     showComments(data.comments, data.prefix, data.missing);
+    renderCommitList();
     only.disabled = false;
     document.querySelector('#error').hidden = true;
   } catch {
@@ -125,7 +138,7 @@ function showHashes(show) {
   document.body.classList.toggle('hide-hashes', !show);
   hashes.setAttribute('aria-pressed', String(show));
 }
-showHashes(localStorage.getItem('review.hashes') !== 'false');
+showHashes(localStorage.getItem('review.hashes') === 'true');
 hashes.onclick = () => {
   const show = hashes.getAttribute('aria-pressed') !== 'true';
   showHashes(show);
@@ -137,11 +150,38 @@ const gitView = document.querySelector('#git');
 const gitButton = document.querySelector('#show-git');
 const commentView = document.querySelector('#comments');
 const commentButton = document.querySelector('#show-comments');
-let savedView = localStorage.getItem('review.files') === 'false' ? null
-  : [files, gitView, commentView].find(view => view.id === localStorage.getItem('review.view')) || files;
+const queueView = $('#queue');
+const sessionView = $('#session');
+const queueButton = $('#show-queue');
+const initialView = guided ? queueView : document.getElementById(page.panel);
+const panelPref = guided ? 'review.queueOpen' : 'review.files';
+let savedView = !params.has('view') && localStorage.getItem(panelPref) === 'false' ? null : initialView;
+let lastView = initialView;
+const maximize = $('#maximize');
+
+function maximizeReader(expand) {
+  document.body.classList.toggle('maximized', expand);
+  maximize.setAttribute('aria-pressed', String(expand));
+  maximize.title = expand ? 'Restore navigation (Z)' : 'Maximize reader (Z)';
+  maximize.querySelector('path').setAttribute('d', expand
+    ? 'M10 4v6H4M10 10 3 3M20 14h-6v6M14 14l7 7'
+    : 'M14 4h6v6M20 4l-7 7M4 14v6h6M4 20l7-7');
+}
+
+maximize.onclick = () => {
+  const expand = maximize.getAttribute('aria-pressed') !== 'true';
+  maximizeReader(expand);
+  if (expand) showSidebar(null, false);
+  else restoreSidebar();
+};
 
 function showSidebar(view, remember = true) {
+  if (view && document.body.classList.contains('maximized')) maximizeReader(false);
+  if (view) lastView = view;
   aside.hidden = !view;
+  queueView.hidden = view !== queueView;
+  sessionView.hidden = view !== sessionView;
+  queueButton.setAttribute('aria-expanded', String(view === queueView || view === sessionView));
   commentView.hidden = view !== commentView;
   commentButton.setAttribute('aria-expanded', String(view === commentView));
   files.hidden = view !== files;
@@ -151,19 +191,28 @@ function showSidebar(view, remember = true) {
   if (view) updateDivider();
   if (remember && !narrow.matches) {
     savedView = view;
-    localStorage.setItem('review.files', !!view);
-    if (view) localStorage.setItem('review.view', view.id);
+    localStorage.setItem(panelPref, !!view);
   }
-  if (view === gitView) loadCommit();
+  if (view === gitView && !$('#commit-detail').hidden) loadCommit();
   else selectedCommit?.removeAttribute('aria-current');
 }
 
 function restoreSidebar() {
+  if (document.body.classList.contains('maximized')) return;
   showSidebar(narrow.matches ? null : savedView, false);
 }
-commentButton.onclick = () => showSidebar(commentView.hidden ? commentView : null);
-browse.onclick = () => showSidebar(files.hidden ? files : null);
-gitButton.onclick = () => showSidebar(gitView.hidden ? gitView : null);
+function browseURL(panel, options = {}) {
+  const query = new URLSearchParams({view: panel, ...options});
+  if (current) query.set('prefer', current.title);
+  return '/?' + query;
+}
+for (const [button, view] of [[browse, files], [gitButton, gitView], [commentButton, commentView]]) {
+  button.onclick = () => {
+    if (guided) location.href = browseURL(view.id);
+    else showSidebar(view.hidden ? view : null);
+  };
+}
+$('#toggle-panel').onclick = () => showSidebar(aside.hidden ? lastView : null);
 narrow.addEventListener('change', restoreSidebar);
 
 function updateDivider() {
@@ -197,7 +246,7 @@ divider.onkeydown = event => {
 };
 
 document.addEventListener('keydown', event => {
-  if (event.target.closest('dialog')) return;
+  if (event.target.closest('dialog') || event.defaultPrevented) return;
   if (event.ctrlKey && event.shiftKey && !event.altKey && !event.metaKey && !event.isComposing &&
       ['e', 'g', 'm', 'y'].includes(event.key.toLowerCase())) {
     event.preventDefault();
@@ -215,23 +264,30 @@ document.addEventListener('keydown', event => {
     return;
   } else if (event.key === '/' && event.target !== input && !event.ctrlKey && !event.metaKey) {
     event.preventDefault();
+    if (guided) return $('#plan').click();
     showSidebar(files, false);
     input.focus();
   } else if (event.key === 'Escape') {
     if (narrow.matches || event.target === input) restoreSidebar();
     input.blur();
   } else if (event.key === 'Enter' && event.target === input) {
-    nav.querySelector('a:not([hidden])')?.click();
+    const match = nav.querySelector('a:not([hidden])');
+    if (event.shiftKey && match) {
+      queueFiles([match.title]);
+      input.select();
+    } else match?.click();
   }
 });
 
 const source = document.querySelector('.source');
+const reader = $('#reader');
 source.style.setProperty('--line-number-width', badge.dataset.total.length + 'ch');
 const notice = document.querySelector('#notice');
 const arrows = [...document.querySelectorAll('.arrows button')];
 let pending = 0;
 let writes = Promise.resolve();
 let marks = document.body.dataset.marks;
+let workingVersion = page.version;
 
 let cursor = null;
 let cursorActive = false;
@@ -245,7 +301,8 @@ newest.tabIndex = 0;
 
 const snapshotNode = document.getElementById('commit-' + revision);
 snapshotNode?.classList.add('snapshot');
-let selectedCommit = document.getElementById(sessionStorage.getItem('review.commit')) || snapshotNode || newest;
+let selectedCommit = document.getElementById('commit-' + params.get('sha')) ||
+  document.getElementById(sessionStorage.getItem('review.commit')) || snapshotNode || newest;
 let commitRequest;
 
 const changes = gitView.querySelector('#changes');
@@ -253,6 +310,25 @@ const fileLinks = new Map(links.map(link => [link.title, link]));
 const changeLabels = {A: 'Added', M: 'Modified', D: 'Deleted', R: 'Renamed', C: 'Copied', T: 'Type changed'};
 
 restoreSidebar();
+if (narrow.matches && !guided && params.has('view') && !params.has('queue')) {
+  showSidebar(initialView, false);
+}
+if (params.has('sha') && !guided) inspectCommit(selectedCommit);
+
+function queueToggle(path) {
+  const button = document.createElement('button');
+  button.className = 'queue-toggle';
+  button.type = 'button';
+  button.dataset.file = path;
+  button.onpointerdown = event => event.preventDefault();
+  button.onclick = event => {
+    event.preventDefault();
+    toggleQueuedFile(path);
+  };
+  // Initial commit details can arrive before the last deferred script.
+  if (typeof updateToggle === 'function') updateToggle(button);
+  return button;
+}
 
 function renderChanges(files, sha) {
   changes.querySelector('h3').textContent = files.length
@@ -279,6 +355,7 @@ function renderChanges(files, sha) {
     count.dataset.sha = sha;
     renderCount(count, file.path, commitPercentage ? sha : null);
     item.append(status, path, count);
+    if (link) row.append(queueToggle(file.path));
     row.append(item);
     list.append(row);
   }
@@ -296,6 +373,7 @@ async function loadCommit() {
   const details = gitView.querySelector('dl');
   gitView.scrollTop = 0;
   const checkout = gitView.querySelector('#checkout');
+  $('#queue-commit').hidden = !node.classList.contains('ai-commit');
   checkout.href = '?' + new URLSearchParams({rev: sha, prefer: current?.title || ''});
   checkout.querySelector('code').textContent = sha.slice(0, 8);
   message.textContent = 'Loading commit…';
@@ -337,6 +415,13 @@ async function loadCommit() {
 }
 
 function inspectCommit(node) {
+  if (guided) {
+    location.href = browseURL('git', {sha: node.id.slice(7)});
+    return;
+  }
+  $('#commit-list').hidden = true;
+  $('#commit-detail').hidden = false;
+  $('#all-commits').hidden = false;
   tip.hidden = true;
   selectedCommit.removeAttribute('aria-current');
   selectedCommit = node;
@@ -359,7 +444,7 @@ function* selectedTextLines(range) {
   let line = start === source ? source.children[range.startOffset]
     : element.closest('.line') || source.querySelector('.line');
   while (line?.matches('.line') && range.intersectsNode(line)) {
-    if (touchesCode(range, line.querySelector('code'))) yield line;
+    if (!line.hidden && touchesCode(range, line.querySelector('code'))) yield line;
     line = line.nextElementSibling;
   }
 }
@@ -371,6 +456,7 @@ function setGraphFocus(node) {
 }
 
 function updateGraph() {
+  updateSelectionAction();
   if (!historyPanel.open) return;
   const selection = window.getSelection();
   const range = !selection.isCollapsed && selection.getRangeAt(0);
@@ -394,7 +480,7 @@ function updateGraph() {
   }
 }
 
-historyPanel.open = localStorage.getItem('review.history') !== 'false';
+historyPanel.open = localStorage.getItem('review.history') === 'true';
 graph.scrollLeft = graph.scrollWidth;
 historyPanel.ontoggle = () => {
   localStorage.setItem('review.history', historyPanel.open);
@@ -463,8 +549,10 @@ function followLink() {
   moveCursor(target || source.querySelector('.line'));
   cursorActive = !!target;
 }
-followLink();
-window.addEventListener('hashchange', followLink);
+if (!guided) {
+  followLink();
+  window.addEventListener('hashchange', followLink);
+}
 
 function updateArrows() {
   const starts = [...source.querySelectorAll('.line.ai')].filter(
@@ -508,6 +596,7 @@ function touchesCode(range, code) {
 source.addEventListener('click', event => {
   const line = event.target.closest('.line');
   if (!line) return;
+  if (guided && event.target.closest('.number')) event.preventDefault();
   const button = event.target.closest('.mark:enabled');
   if (button) {
     if (!line.matches('.selected, .cursor') || !cursorActive) moveCursor(line);
@@ -524,13 +613,14 @@ source.addEventListener('focusin', event => {
 
 document.addEventListener('keydown', event => {
   if (event.target.closest('dialog, select')) return;
-  if (!cursor || event.isComposing || event.ctrlKey || event.metaKey || event.altKey ||
+  if (!cursor || reader.hidden || event.isComposing || event.ctrlKey || event.metaKey || event.altKey ||
       aside.contains(event.target) || event.target.isContentEditable) return;
   const selection = window.getSelection();
   if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
     event.preventDefault();
     selection.removeAllRanges();
     const next = event.key === 'ArrowUp' ? cursor.previousElementSibling : cursor.nextElementSibling;
+    if (next?.hidden && guided) expandContext(event.key === 'ArrowUp');
     if (next || !event.shiftKey) moveCursor(next || cursor, event.shiftKey);
     const number = cursor.querySelector('.number');
     number.focus({preventScroll: true});
@@ -538,6 +628,7 @@ document.addEventListener('keydown', event => {
     return;
   }
   if (event.key === 'Escape') {
+    selection.removeAllRanges();
     moveCursor(cursor);
     cursorActive = false;
     cursor.classList.remove('cursor');
@@ -556,15 +647,32 @@ document.addEventListener('keydown', event => {
   toggleReview();
 });
 
-function toggleReview(button) {
+function selectedMarks() {
   const selection = window.getSelection();
-  let selected;
   if (!selection.isCollapsed) {
     const range = selection.getRangeAt(0);
-    selected = [...selectedTextLines(range)].map(line => line.querySelector('.mark:enabled')).filter(Boolean);
-  } else {
-    selected = [...source.querySelectorAll('.selected .mark:enabled, .cursor .mark:enabled')];
+    if (!range.intersectsNode(source)) return [];
+    return [...selectedTextLines(range)].map(line => line.querySelector('.mark:enabled')).filter(Boolean);
   }
+  return [...source.querySelectorAll('.selected .mark:enabled, .cursor .mark:enabled')];
+}
+
+function updateSelectionAction() {
+  if (!$('#link-bar').hidden) updateLinkTarget();
+  const button = $('#review-selection');
+  const selecting = !reader.hidden && (!window.getSelection().isCollapsed || source.querySelector('.selected'));
+  const selected = selecting ? selectedMarks() : [];
+  button.hidden = !selected.length;
+  if (button.hidden) return;
+  const unread = selected.filter(tag => tag.getAttribute('aria-pressed') === 'false').length;
+  button.querySelector('span').textContent = (unread ? 'Review ' : 'Reopen ') + (unread || selected.length) + ' selected';
+  button.title = 'Toggle just these lines and stay here (R). Press Esc to clear the selection.';
+}
+$('#review-selection').onpointerdown = event => event.preventDefault();
+$('#review-selection').onclick = () => toggleReview();
+
+function toggleReview(button) {
+  const selected = selectedMarks();
   // R finishes a mixed selection. An explicit click chooses the direction.
   button ??= selected.find(tag => tag.closest('.ai')) || selected[0];
   if (!button) return;
@@ -572,44 +680,8 @@ function toggleReview(button) {
     ? selected.filter(tag => tag.getAttribute('aria-pressed') === button.getAttribute('aria-pressed'))
     : [button];
   const read = button.closest('.line').classList.contains('ai');
-  selection.removeAllRanges();
-  for (const tag of buttons) tag.disabled = true;
-  pending++;
-  writes = writes.then(() => saveMarks(button, buttons, read));
-}
-
-async function saveMarks(button, buttons, read) {
-  const line = tag => Number(tag.closest('.line').id.slice(1));
-  const selection = buttons.length > 1 ? [line(buttons[0]), line(buttons.at(-1))] : undefined;
-  notice.hidden = true;
-  try {
-    const response = await fetch('/review', {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({
-        file: current.title, rev: revision, line: line(button), selection, version: document.body.dataset.version,
-        origin: JSON.parse(button.dataset.origin), read
-      })
-    });
-    if (!response.ok) throw new Error();
-    marks = (await response.json()).marks;
-    for (const tag of buttons) {
-      const row = tag.closest('.line');
-      tag.setAttribute('aria-pressed', String(read));
-      row.classList.toggle('read', read);
-      row.classList.toggle('ai', !read);
-    }
-    badge.dataset.count = source.querySelectorAll('.line.ai').length;
-    renderCounts();
-    updateArrows();
-  } catch {
-    notice.textContent = 'Could not save the review. Refresh and try again.';
-    notice.hidden = false;
-  } finally {
-    for (const tag of buttons) tag.disabled = false;
-    pending--;
-    if (!pending) await loadCounts();
-  }
+  window.getSelection().removeAllRanges();
+  submitMarks(buttons, read);
 }
 
 // Refresh on source edits or marks from another tab, preserving the reading position.
@@ -619,7 +691,7 @@ if (position) {
   const [url, top, left, lineId] = JSON.parse(position);
   if (url === location.href) {
     if (lineId) moveCursor(document.getElementById(lineId));
-    source.scrollTo(left, top);
+    reader.scrollTo(left, top);
   }
 }
 setInterval(async () => {
@@ -630,13 +702,24 @@ setInterval(async () => {
     if (!response.ok) return;
     const state = await response.json();
     if (pending || before !== marks || document.querySelector('dialog[open]')) return;
+    if (guided) {
+      if (state.head !== page.head || (state.branch || 'Detached HEAD') !== $('.branch').textContent) {
+        if (ready) remember();
+        location.reload();
+      } else if (state.marks !== marks) await refreshDesk();
+      else if (state.version !== workingVersion) {
+        await refreshNotes();
+        workingVersion = state.version;
+      }
+      return;
+    }
     if (state.version !== document.body.dataset.version || state.marks !== marks) {
       if (current && !state.exists) {
-        location.replace('/' + viewQuery);
+        location.replace(viewQuery ? '/' + viewQuery : '/?view=files');
         return;
       }
       sessionStorage.setItem('review.position', JSON.stringify([
-        location.href, source.scrollTop, source.scrollLeft, cursorActive ? cursor.id : null
+        location.href, reader.scrollTop, reader.scrollLeft, cursorActive ? cursor.id : null
       ]));
       location.reload();
     }
