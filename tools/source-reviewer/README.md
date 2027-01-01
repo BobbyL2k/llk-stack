@@ -68,10 +68,40 @@ uv run ../../tools/source-reviewer/server.py
 - Blue **Local** lines are uncommitted. Hover a hash to see the subject
   and original location. Click a line number for a link.
 
+## Comments
+
+- Click a line, drag across code, use **Shift+↑/↓**, or press **Ctrl+A** for
+  the entire file. Press **C** or click the comment button beside **#**.
+  If the selection overlaps comments, use **↑/↓** and **Enter** to edit one
+  or **A** to add another. Save with **Ctrl+Enter** or cancel with **Esc**.
+  A purple mark identifies lines with pending comments.
+- **Ctrl+Shift+Y** or the speech bubble beside Git toggles the comments
+  sidebar. The shortcut focuses the first **Edit** button when available.
+  Use **Edit** to change the text without moving the comment or changing
+  its status. **Delete** asks for confirmation and removes the comment
+  from every revision. Choose **All
+  surviving comments** under the launch directory or **Current file**.
+  In a historical view, **Written at this commit** limits the list to
+  comments created while browsing that revision. A location links to the
+  first surviving line.
+- Each scope starts with pending comments selected. Use checkboxes or
+  **All** and **None** to change the selection. **Resolve** excludes a
+  comment from export and **Reopen** makes it pending again.
+- **Export** opens a preview with repository-relative paths, line numbers
+  and the selected comments. **Copy** puts it on the clipboard. Historical
+  exports identify the commit because line numbers can differ locally.
+
+Comments follow Git blame origins across edits and renames. A partially
+replaced range shows only its remaining lines. A comment with no surviving
+lines is hidden until you browse a version where they exist. Uncommitted
+lines use a text fingerprint, file path and occurrence number in the same
+worktree. Matching repeated local lines is approximate, especially if the
+file is renamed or identical lines are reordered before committing.
+
 ## Read marks
 
 The reviewer keeps a local overlay in `source-reviewer.sqlite3` inside
-Git's common directory. It creates the file on the first mark. Linked
+Git's common directory. The first mark or comment creates the file. Linked
 worktrees and subdirectory launches share it. Separate clones have their
 own marks. To see the file location, run
 `git rev-parse --path-format=absolute --git-common-dir` and append
@@ -81,7 +111,7 @@ Each mark records the full commit SHA, original repository-relative path
 and original line number from Git blame. The path distinguishes lines in
 different files changed by the same commit. A mark follows a line through
 insertions and renames when Git preserves its origin. A rewritten commit
-with a new SHA gets a fresh review. No source text is stored in the overlay.
+with a new SHA gets a fresh review. The overlay stores comment text and line identities, without copying the source.
 
 ## Refresh and caching
 

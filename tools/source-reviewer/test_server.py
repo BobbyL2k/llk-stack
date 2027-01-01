@@ -150,6 +150,102 @@ class ReviewerTest(unittest.TestCase):
         server.tree_counts(view, by_commit=by_commit)
         self.assertEqual(by_commit[name], {first: (1, 2)})
 
+    def add_note(self, state, first=1, last=1, text="Check this"):
+        return server.add_comment(state, {
+            "version": state.version, "file": str(self.path),
+            "first": first, "last": last, "text": text,
+        })
+
+    def notes(self, state=None):
+        comments = []
+        server.tree_counts(state, comments=comments)
+        return comments
+
+    def test_comments_follow_surviving_origins_and_historical_views(self):
+        state = server.snapshot()
+        revision = state.head.decode().strip()
+        old = server.revision_view(Path.cwd(), state.head, revision)
+        self.assertTrue(self.add_note(old, 1, 3, "Check all"))
+        self.assertTrue(self.add_note(state, 2, 2))
+        self.assertFalse(server.read_marks(server.review_path()))
+        self.path.write_text("# header\nx = 1\ny = 42\nz = 3\n")
+        self.commit("replace y")
+        note, = self.notes()
+        self.assertEqual(note["ranges"], [[2, 2], [4, 4]])
+        self.assertEqual(note["revision"], revision)
+        self.assertEqual(note["text"], "Check all")
+        self.assertEqual(len(self.notes(old)), 2)
+        renamed = Path("renamed.py")
+        self.git("mv", str(self.path), str(renamed))
+        self.git("commit", "-qm", "rename")
+        self.assertEqual(self.notes()[0]["file"], str(renamed))
+        with chdir("src"):
+            self.assertEqual(self.notes(), [])
+        renamed.write_text("entirely replaced\n")
+        self.assertEqual(self.notes(), [])
+        self.assertEqual(len(self.notes(old)), 2)
+
+    def test_local_comments_do_not_attach_to_replacement_at_same_position(self):
+        self.path.write_text("x = 1\nlocal\nz = 3\n")
+        self.assertTrue(self.add_note(server.snapshot(), 2, 2))
+        self.path.write_text("# new\nx = 1\nlocal\nz = 3\n")
+        self.assertEqual(self.notes()[0]["ranges"], [[3, 3]])
+        self.commit("keep local changes")
+        self.assertEqual(self.notes()[0]["ranges"], [[3, 3]])
+        self.path.write_text("# new\nx = 1\nother\nz = 3\n")
+        self.assertEqual(self.notes(), [])
+
+    def test_comment_resolution_and_reopening_are_independent_of_marks(self):
+        self.path.write_text("ai\n")
+        self.commit("[AI] change file")
+        state = server.snapshot()
+        self.assertTrue(self.add_note(state))
+        note, = self.notes()
+        self.assertFalse(note["resolved"])
+        self.assertTrue(server.resolve_comment(note["id"], True))
+        self.assertTrue(self.notes()[0]["resolved"])
+        self.assertEqual(server.tree_counts()[str(self.path)], (1, 1))
+        self.assertTrue(server.resolve_comment(note["id"], False))
+        self.assertFalse(self.notes()[0]["resolved"])
+        self.assertFalse(server.resolve_comment(999, True))
+        with self.assertRaises(ValueError):
+            server.resolve_comment(note["id"], "false")
+
+    def test_edit_and_delete_preserve_origins_and_reject_stale_text(self):
+        state = server.snapshot()
+        self.assertTrue(self.add_note(state, 1, 3))
+        note, = self.notes()
+        number = note["id"]
+        self.assertTrue(server.resolve_comment(number, True))
+        for invalid in ("  ", "x" * 8001, None):
+            with self.assertRaises(ValueError):
+                server.edit_comment(number, note["text"], invalid)
+        updated = "New comment\n<details>"
+        self.assertTrue(server.edit_comment(number, note["text"], updated))
+        self.assertFalse(server.edit_comment(number, note["text"], "stale"))
+        self.assertFalse(server.delete_comment(number, note["text"]))
+        self.assertEqual(self.notes(), [{**note, "resolved": True, "text": updated}])
+        self.assertTrue(server.delete_comment(number, updated))
+        self.assertEqual(self.notes(), [])
+        self.assertFalse(server.delete_comment(number, updated))
+        self.assertTrue(self.add_note(state))
+        self.assertNotEqual(self.notes()[0]["id"], number)
+
+    def test_reject_stale_or_invalid_comments(self):
+        state = server.snapshot()
+        for first, last in [(0, 1), (3, 2), (1, 4)]:
+            self.assertFalse(self.add_note(state, first, last))
+        for text in ("  ", "a" * 8001):
+            with self.assertRaises(ValueError):
+                self.add_note(state, text=text)
+        self.assertFalse(server.add_comment(state, {
+            "file": "../outside", "version": state.version,
+            "first": 1, "last": 1, "text": "bad",
+        }))
+        self.path.write_text("changed\n")
+        self.assertFalse(self.add_note(state))
+        self.assertEqual(self.notes(), [])
+
     def test_graph_tracks_merge_parents_and_line_origins(self):
         base = server.git("rev-parse", "HEAD").decode().strip()
         self.git("branch", "side")

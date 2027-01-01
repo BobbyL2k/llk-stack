@@ -7,6 +7,7 @@
   <link rel="icon" href="/icon.svg">
   <link rel="stylesheet" href="/style.css">
   <script defer src="/review.js"></script>
+  <script defer src="/comments.js"></script>
 </head>
 <body data-revision="$revision" data-version="$version" data-marks="$marks">
   <svg class="symbols" aria-hidden="true">
@@ -18,6 +19,9 @@
   <header>
     <button id="browse" aria-label="Files" aria-controls="files" aria-keyshortcuts="Control+Shift+E" title="Toggle file browser (Ctrl+Shift+E)"><svg><use href="#folder"/></svg></button>
     <button id="show-git" aria-label="Git" aria-controls="git" aria-keyshortcuts="Control+Shift+G" title="Toggle Git (Ctrl+Shift+G)"><svg><use href="#branch-icon"/></svg></button>
+    <button id="show-comments" aria-label="Comments" aria-controls="comments" aria-keyshortcuts="Control+Shift+Y" title="Toggle comments (Ctrl+Shift+Y)">
+      <svg viewBox="0 0 24 24"><path d="M4 4h16v12H9l-5 4zM8 8h8M8 12h5"/></svg>
+    </button>
     <svg class="logo" viewBox="0 0 24 24"><path d="m8 6-6 6 6 6m8-12 6 6-6 6m-6 2 4-16"/></svg>
     <strong>Source Reviewer</strong>
     <span class="root">$root</span>
@@ -28,6 +32,9 @@
     $working_link
     <button id="hashes" aria-label="Commit hashes" title="Toggle commit hashes">
       <svg viewBox="0 0 24 24"><path d="M5 9h16M3 15h16M10 3 6 21M18 3l-4 18"/></svg>
+    </button>
+    <button id="add-comment" aria-label="Add or edit comment" title="Add or edit comment (C)" aria-keyshortcuts="C">
+      <svg viewBox="0 0 24 24"><path d="M4 4h16v12H9l-5 4zM9 10h6m-3-3v6"/></svg>
     </button>
     <span hidden id="notice" role="status"></span>
   </header>
@@ -67,6 +74,24 @@
       </div>
       <dl></dl>
     </article>
+    <div id="comments" hidden>
+      <h2>Comments</h2>
+      <select id="scope" aria-label="Comment scope">
+        <option value="all">All surviving comments</option>
+        <option value="file">Current file</option>
+        <option value="revision">Written at this commit</option>
+      </select>
+      <div class="comment-actions">
+        <span id="selected-count"></span>
+        <button id="select-all">All</button>
+        <button id="select-none">None</button>
+      </div>
+      <div id="comment-list">Loading comments…</div>
+      <footer>
+        <span id="historical-warning" hidden></span>
+        <button class="primary" id="export" disabled>Export</button>
+      </footer>
+    </div>
   </aside>
   <main>
     <section>
@@ -91,5 +116,46 @@
       </div>
     </details>
   </main>
+  <dialog id="comment-choices" aria-labelledby="choices-title">
+    <h2 id="choices-title">Edit an existing comment</h2>
+    <div id="overlapping"></div>
+    <footer>
+      <span>↑ ↓ to choose · Enter to edit</span>
+      <button id="cancel-choice">Cancel</button>
+      <button id="new-comment" class="primary" aria-keyshortcuts="A">Add new <kbd>A</kbd></button>
+    </footer>
+  </dialog>
+  <dialog id="compose" aria-labelledby="compose-title">
+    <form>
+      <h2 id="compose-title">Add comment</h2>
+      <code></code>
+      <textarea aria-label="Comment" rows="5" placeholder="What should be reviewed?" maxlength="8000" required autofocus></textarea>
+      <div role="alert"></div>
+      <footer>
+        <button type="button">Cancel</button>
+        <button class="primary" type="submit" title="Save comment (Ctrl+Enter)">Save comment</button>
+      </footer>
+    </form>
+  </dialog>
+  <dialog id="delete-comment" aria-labelledby="delete-title">
+    <h2 id="delete-title">Delete this comment?</h2>
+    <code></code>
+    <blockquote></blockquote>
+    <p>This removes the comment from every revision and cannot be undone.</p>
+    <div role="alert"></div>
+    <footer>
+      <button id="cancel-delete" autofocus>Cancel</button>
+      <button id="confirm-delete">Delete comment</button>
+    </footer>
+  </dialog>
+  <dialog id="export-preview" aria-labelledby="export-title">
+    <h2 id="export-title">Export comments</h2>
+    <textarea aria-label="Exported comments" rows="12" readonly></textarea>
+    <footer>
+      <span role="status"></span>
+      <button id="close-export">Close</button>
+      <button class="primary" id="copy-comments">Copy</button>
+    </footer>
+  </dialog>
 </body>
 </html>

@@ -96,6 +96,7 @@ async function loadCounts(initial = false) {
     const data = await response.json();
     counts = new Map(Object.entries(data.counts));
     byCommit = new Map(Object.entries(data.byCommit));
+    showComments(data.comments, data.prefix);
     only.disabled = false;
     document.querySelector('#error').hidden = true;
   } catch {
@@ -103,6 +104,7 @@ async function loadCounts(initial = false) {
     only.checked = false;
     counts = new Map();
     byCommit.clear();
+    showComments(null);
   }
   renderCounts();
   nav.setAttribute('aria-busy', 'false');
@@ -111,7 +113,7 @@ async function loadCounts(initial = false) {
 }
 
 renderCounts();
-loadCounts(true);
+
 
 const aside = document.querySelector('aside');
 const browse = document.querySelector('#browse');
@@ -133,11 +135,15 @@ hashes.onclick = () => {
 const files = document.querySelector('#files');
 const gitView = document.querySelector('#git');
 const gitButton = document.querySelector('#show-git');
+const commentView = document.querySelector('#comments');
+const commentButton = document.querySelector('#show-comments');
 let savedView = localStorage.getItem('review.files') === 'false' ? null
-  : localStorage.getItem('review.view') === 'git' ? gitView : files;
+  : [files, gitView, commentView].find(view => view.id === localStorage.getItem('review.view')) || files;
 
 function showSidebar(view, remember = true) {
   aside.hidden = !view;
+  commentView.hidden = view !== commentView;
+  commentButton.setAttribute('aria-expanded', String(view === commentView));
   files.hidden = view !== files;
   gitView.hidden = view !== gitView;
   browse.setAttribute('aria-expanded', String(view === files));
@@ -155,6 +161,7 @@ function showSidebar(view, remember = true) {
 function restoreSidebar() {
   showSidebar(narrow.matches ? null : savedView, false);
 }
+commentButton.onclick = () => showSidebar(commentView.hidden ? commentView : null);
 browse.onclick = () => showSidebar(files.hidden ? files : null);
 gitButton.onclick = () => showSidebar(gitView.hidden ? gitView : null);
 narrow.addEventListener('change', restoreSidebar);
@@ -190,13 +197,19 @@ divider.onkeydown = event => {
 };
 
 document.addEventListener('keydown', event => {
+  if (event.target.closest('dialog')) return;
   if (event.ctrlKey && event.shiftKey && !event.altKey && !event.metaKey && !event.isComposing &&
-      ['e', 'g', 'm'].includes(event.key.toLowerCase())) {
+      ['e', 'g', 'm', 'y'].includes(event.key.toLowerCase())) {
     event.preventDefault();
     if (event.repeat) return;
     if (event.key.toLowerCase() === 'e') browse.click();
     else if (event.key.toLowerCase() === 'g') gitButton.click();
-    else historyPanel.open = !historyPanel.open;
+    else if (event.key.toLowerCase() === 'y') {
+      commentButton.click();
+      if (!commentView.hidden) (commentView.querySelector('.edit-comment') || commentButton).focus();
+    } else historyPanel.open = !historyPanel.open;
+  } else if (event.target.closest('select')) {
+    return;
   } else if (event.key === '/' && event.target !== input && !event.ctrlKey && !event.metaKey) {
     event.preventDefault();
     showSidebar(files, false);
@@ -506,6 +519,7 @@ source.addEventListener('focusin', event => {
 });
 
 document.addEventListener('keydown', event => {
+  if (event.target.closest('dialog, select')) return;
   if (!cursor || event.isComposing || event.ctrlKey || event.metaKey || event.altKey ||
       aside.contains(event.target) || event.target.isContentEditable) return;
   const selection = window.getSelection();
@@ -605,13 +619,13 @@ if (position) {
   }
 }
 setInterval(async () => {
-  if (document.hidden || pending) return;
+  if (document.hidden || pending || document.querySelector('dialog[open]')) return;
   const before = marks;
   try {
     const response = await fetch('/version' + location.search);
     if (!response.ok) return;
     const state = await response.json();
-    if (pending || before !== marks) return;
+    if (pending || before !== marks || document.querySelector('dialog[open]')) return;
     if (state.version !== document.body.dataset.version || state.marks !== marks) {
       if (current && !state.exists) {
         location.replace('/' + viewQuery);

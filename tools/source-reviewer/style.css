@@ -282,3 +282,119 @@ body:has(#working) .branch { flex: none; color: #804503; background: #fff3df; pa
 @media (max-width: 550px) {
   body:has(#working) header strong { display: none; }
 }
+
+#show-comments, #add-comment { border-radius: 6px; }
+.commented .number::before {
+  content: "";
+  position: absolute;
+  right: 0;
+  top: 4px;
+  bottom: 4px;
+  width: 3px;
+  background: #9252d3;
+  border-radius: 2px;
+}
+#comments:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+  padding: 0 12px;
+  font-size: 13px;
+}
+#comments h2, dialog h2 { font-size: 15px; margin: 0 0 10px; }
+#scope, dialog textarea {
+  border: 1px solid #cbd5e2;
+  border-radius: 6px;
+  color: inherit;
+  background: white;
+  font: inherit;
+  width: 100%;
+  padding: 7px;
+}
+.comment-actions, #comments > footer, dialog footer {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.comment-actions { margin: 8px 0; }
+#selected-count { margin-right: auto; color: var(--muted); font-size: 12px; }
+#comments button, dialog button { border-radius: 5px; font: 600 12px system-ui; }
+#comments button:not(.primary):enabled { color: var(--blue); background: transparent; }
+#comments button:not(.primary):enabled:hover { background: #e3ecff; }
+#comment-list { overflow: auto; flex: 1; color: var(--muted); }
+#comment-list article {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  gap: 6px;
+  padding: 10px;
+  margin-bottom: 8px;
+  border: 1px solid var(--border);
+  background: white;
+  border-radius: 7px;
+  overflow-wrap: anywhere;
+  color: #1c283b;
+}
+#comment-list input { margin: 2px 0 0; width: 14px; height: 14px; accent-color: var(--blue); }
+#comment-list a { font: 600 12px/1.5 monospace; color: var(--blue); }
+#comment-list a:hover { text-decoration: underline; }
+#comment-list article > div { grid-column: 1 / -1; white-space: pre-wrap; line-height: 1.5; }
+#comment-list .resolved { color: var(--muted); background: transparent; }
+#comment-list footer { grid-column: 1 / -1; display: flex; flex-wrap: wrap; justify-content: flex-end; }
+#comments > footer { border-top: 1px solid var(--border); padding-top: 10px; }
+#historical-warning, dialog [role=alert] { color: #92520c; font-size: 12px; }
+#historical-warning { flex: 1 1 120px; }
+dialog {
+  padding: 20px;
+  width: min(540px, 94vw);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: 0 12px 50px #16294330;
+  color: inherit;
+}
+dialog::backdrop { background: #14244250; }
+dialog code { overflow-wrap: anywhere; color: var(--blue); }
+dialog textarea { display: block; resize: vertical; line-height: 1.5; margin: 12px 0; }
+dialog footer { justify-content: flex-end; }
+dialog [role=status] { margin-right: auto; color: #19715c; }
+#comments .primary, dialog .primary { padding: 7px 12px; background: var(--blue); color: white; }
+#comments .primary:disabled, dialog .primary:disabled { background: #dbe2ee; color: #65748b; }
+#comments .primary:enabled:hover, dialog .primary:enabled:hover { background: #1b4ab2; }
+#export { margin-left: auto; }
+@media (max-width: 550px) {
+  header strong { display: none; }
+  header { gap: 4px; padding-inline: 6px; }
+}
+
+#overlapping { max-height: 48vh; overflow: auto; margin: 12px 0; }
+#overlapping button {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  border: 1px solid var(--border);
+  margin-bottom: 6px;
+  padding: 10px;
+  font-weight: 400;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+#overlapping button:focus { outline: 2px solid var(--blue); outline-offset: -2px; background: #edf4ff; }
+#overlapping strong { color: var(--blue); font: 600 12px monospace; }
+#overlapping span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#comment-choices footer span { color: var(--muted); margin-right: auto; font-size: 12px; }
+#new-comment kbd { margin-left: 6px; }
+#comments button.delete:enabled { color: #ac3535; }
+#comments button.delete:enabled:hover { background: #feecec; }
+#confirm-delete { background: #b22b2b; color: white; padding: 7px 12px; }
+#confirm-delete:enabled:hover { background: #902424; }
+#delete-comment blockquote {
+  margin: 12px 0;
+  padding: 10px;
+  max-height: 38vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: #f4f6fa;
+}
+#delete-comment p { font-size: 13px; color: var(--muted); }

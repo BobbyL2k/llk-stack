@@ -6,6 +6,7 @@
 
 import argparse
 import codecs
+import hashlib
 import json
 import os
 import re
@@ -16,6 +17,7 @@ from contextlib import closing
 from functools import lru_cache
 from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from itertools import islice
 from pathlib import Path
 from string import Template
 from threading import Lock, Thread
@@ -41,6 +43,7 @@ ASSETS = {
         "text/css",
         FORMAT.get_style_defs(".source") + (HERE / "style.css").read_text(),
     ),
+    "/comments.js": ("text/javascript", (HERE / "comments.js").read_text()),
     "/review.js": ("text/javascript", (HERE / "review.js").read_text()),
 }
 
@@ -390,15 +393,176 @@ def view_source(state: View, name: str, *, counting: bool = False) -> Blame | st
     return parsed(name, state.head, state.stamps[name] if counting else None)
 
 
+def comment_keys(
+    data: Blame, name: str, base: str, later: frozenset[str] = frozenset()
+) -> Generator[Key]:
+    # A local blame SHA is all zeros. Never treat another edit at the same
+    # line number as the same line. Distinguish repeated local text by order.
+    seen: dict[str, int] = {}
+    path = str(Path(name).absolute())
+    for origin, text in zip(data.origins, data.text.split("\n")):
+        if origin.key[0].strip("0") and origin.key[0] not in later:
+            yield origin.key
+            continue
+        digest = hashlib.blake2b(text.encode(), digest_size=16).hexdigest()
+        seen[digest] = seen.get(digest, 0) + 1
+        yield f"local:{base}:{digest}", path, seen[digest]
+
+
+def valid_comment(text: object) -> bool:
+    return isinstance(text, str) and bool(text.strip()) and len(text) <= 8000
+
+
+def add_comment(state: View, body: dict) -> bool:
+    name, first, last, text = (body[k] for k in ("file", "first", "last", "text"))
+    if not (
+        isinstance(name, str) and type(first) is int and type(last) is int
+        and valid_comment(text)
+    ):
+        raise ValueError
+    if name not in state.names or body.get("version") != state.version:
+        return False
+    if isinstance(state, Snapshot) and (
+        file_stamp(name) != state.stamps[name] or git("rev-parse", "HEAD") != state.head
+        or name not in tracked_files(name)
+    ):
+        return False
+    data = view_source(state, name)
+    if isinstance(data, str) or not 1 <= first <= last <= len(data.origins):
+        return False
+    if isinstance(state, Snapshot) and file_stamp(name) != state.stamps[name]:
+        return False
+    anchors = comment_keys(data, name, state.head.decode().strip())
+    keys = list(islice(anchors, first - 1, last))
+    revision = state.version if isinstance(state, Revision) else ""
+    with closing(sqlite3.connect(review_path())) as db, db:
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS comments (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, revision TEXT NOT NULL,
+                body TEXT NOT NULL, anchors TEXT NOT NULL,
+                resolved INTEGER NOT NULL DEFAULT 0
+            )
+        """)
+        db.execute(
+            "INSERT INTO comments(revision, body, anchors) VALUES (?, ?, ?)",
+            (revision, text.strip(), json.dumps(keys)),
+        )
+    return True
+
+
+class Comment(NamedTuple):
+    id: int
+    revision: str
+    text: str
+    resolved: bool
+
+
+def edit_comment(number: int, original: str, text: str) -> bool:
+    if type(number) is not int or not 0 < number < 2**63:
+        raise ValueError
+    if not valid_comment(original) or not valid_comment(text):
+        raise ValueError
+    # Another tab may have edited this comment while the dialog was open.
+    with closing(sqlite3.connect(review_path())) as db, db:
+        return db.execute(
+            "UPDATE comments SET body = ? WHERE id = ? AND body = ?",
+            (text.strip(), number, original),
+        ).rowcount == 1
+
+
+def delete_comment(number: int, original: str) -> bool:
+    if type(number) is not int or not 0 < number < 2**63 or not valid_comment(original):
+        raise ValueError
+    with closing(sqlite3.connect(review_path())) as db, db:
+        return db.execute(
+            "DELETE FROM comments WHERE id = ? AND body = ?", (number, original)
+        ).rowcount == 1
+
+
+def resolve_comment(number: int, resolved: bool) -> bool:
+    if type(number) is not int or not 0 < number < 2**63 or type(resolved) is not bool:
+        raise ValueError
+    with closing(sqlite3.connect(review_path())) as db, db:
+        return db.execute(
+            "UPDATE comments SET resolved = ? WHERE id = ?", (resolved, number)
+        ).rowcount == 1
+
+
+class CommentIndex(NamedTuple):
+    anchors: dict[Key, list[Comment]]
+    local_bases: dict[str, set[str]]
+
+
+def comment_index(path: Path) -> CommentIndex:
+    index = CommentIndex({}, {})
+    if not path.exists():
+        return index
+    with closing(sqlite3.connect(path)) as db:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE name='comments'").fetchone():
+            return index
+        for number, rev, text, anchors, resolved in db.execute(
+            "SELECT id, revision, body, anchors, resolved FROM comments ORDER BY id"
+        ):
+            comment = Comment(number, rev, text, bool(resolved))
+            for sha, path_name, line in json.loads(anchors):
+                index.anchors.setdefault((sha, path_name, line), []).append(comment)
+                if sha.startswith("local:"):
+                    index.local_bases.setdefault(path_name, set()).add(sha.split(":")[1])
+    return index
+
+
+@lru_cache(maxsize=128)
+def later_commits(root: Path, name: str, base: str, tip: str) -> frozenset[str]:
+    # A local edit may since have been committed. Only consider lines
+    # introduced after its original HEAD, never identical older text.
+    if base == tip:
+        return frozenset()
+    try:
+        output = git("rev-list", "--ancestry-path", f"{base}..{tip}", "--", name)
+    except subprocess.CalledProcessError:
+        return frozenset()  # Original HEAD may have been pruned.
+    return frozenset(output.decode().splitlines())
+
+
+def file_comments(index: CommentIndex, data: Blame, name: str, tip: str) -> list[dict]:
+    # Keep separate runs when edits split a commented range.
+    matches: dict[Comment, list[list[int]]] = {}
+    aliases = [
+        comment_keys(data, name, base, later_commits(Path.cwd(), name, base, tip))
+        for base in index.local_bases.get(str(Path(name).absolute()), ())
+    ]
+    for n, origin in enumerate(data.origins, 1):
+        attached = index.anchors.get(origin.key, ())
+        for keys in aliases:
+            key = next(keys)
+            if key != origin.key:
+                attached = [*attached, *index.anchors.get(key, ())]
+        for comment in attached:
+            runs = matches.setdefault(comment, [])
+            if runs and runs[-1][1] == n:
+                continue
+            if runs and runs[-1][1] == n - 1:
+                runs[-1][1] = n
+            else:
+                runs.append([n, n])
+    return [
+        {**comment._asdict(), "file": name, "ranges": ranges}
+        for comment, ranges in matches.items()
+    ]
+
+
 type CommitCounts = dict[str, dict[str, tuple[int, int]]]
 
 
 def tree_counts(
-    state: View | None = None, *, by_commit: CommitCounts | None = None
+    state: View | None = None, *, by_commit: CommitCounts | None = None,
+    comments: list[dict] | None = None,
 ) -> dict[str, tuple[int, int]]:
     with scan_lock:
         state = state or snapshot()
         read = read_marks(review_path())
+        index = comment_index(review_path()) if comments is not None else None
+        tip = state.version if isinstance(state, Revision) else state.head.decode().strip()
         counts = {}
         for name in state.names:
             try:
@@ -407,6 +571,8 @@ def tree_counts(
                 continue
             if isinstance(result, str):
                 continue
+            if index and index.anchors and comments is not None:
+                comments.extend(file_comments(index, result, name, tip))
             unread = 0
             origins: dict[str, tuple[int, int]] = {}
             for origin in result.origins:
@@ -689,7 +855,7 @@ class Handler(BaseHTTPRequestHandler):
         return self.headers.get("Host") in {f"127.0.0.1:{port}", f"localhost:{port}"}
 
     def do_POST(self) -> None:
-        if self.path != "/review":
+        if self.path not in ("/review", "/comments", "/comments/status", "/comments/edit", "/comments/delete"):
             self.send_error(404)
             return
         if (
@@ -704,6 +870,29 @@ class Handler(BaseHTTPRequestHandler):
             if not 0 < size <= 65536:
                 raise ValueError
             body = json.loads(self.rfile.read(size))
+            if not isinstance(body, dict):
+                raise ValueError
+            assert isinstance(self.server, ReviewServer)
+            revision = body.get("rev", "")
+            if not isinstance(revision, str):
+                raise ValueError
+            state = self.server.state
+            if revision:
+                state = revision_view(Path.cwd(), state.head, revision)
+            if self.path.startswith("/comments"):
+                if self.path == "/comments/status":
+                    saved = resolve_comment(body["id"], body["resolved"])
+                elif self.path == "/comments/delete":
+                    saved = delete_comment(body["id"], body["original"])
+                elif self.path == "/comments/edit":
+                    saved = edit_comment(body["id"], body["original"], body["text"])
+                else:
+                    saved = add_comment(state, body)
+                if not saved:
+                    self.send_error(409, "Selected lines changed")
+                    return
+                self.respond("application/json", json.dumps({"marks": review_version()}))
+                return
             name, line, key, read = (
                 body["file"],
                 body["line"],
@@ -724,13 +913,6 @@ class Handler(BaseHTTPRequestHandler):
                 and all(type(n) is int for n in selection)
             ):
                 raise ValueError
-            assert isinstance(self.server, ReviewServer)
-            revision = body.get("rev", "")
-            if not isinstance(revision, str):
-                raise ValueError
-            state = self.server.state
-            if revision:
-                state = revision_view(Path.cwd(), state.head, revision)
             if not mark(
                 name, line, key, read, selection, body.get("version"), state
             ):
@@ -740,7 +922,7 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, TypeError, KeyError, FileNotFoundError):
             self.send_error(400)
         except (OSError, sqlite3.Error, subprocess.SubprocessError):
-            self.send_error(500, "Could not save read mark")
+            self.send_error(500, "Could not save review data")
 
     def do_GET(self) -> None:
         if not self.local_host():
@@ -774,9 +956,12 @@ class Handler(BaseHTTPRequestHandler):
                     mime, body = "application/json", json.dumps(commit_details(state.head, sha))
                 elif url.path == "/counts":
                     by_commit: CommitCounts = {}
-                    counts = tree_counts(state, by_commit=by_commit)
+                    comments = []
+                    counts = tree_counts(state, by_commit=by_commit, comments=comments)
+                    prefix = git("rev-parse", "--show-prefix").decode(errors="replace").removesuffix("\n")
                     mime, body = "application/json", json.dumps(
-                        {"counts": counts, "byCommit": by_commit}
+                        {"counts": counts, "byCommit": by_commit,
+                         "comments": comments, "prefix": prefix}
                     )
                 else:
                     mime = "text/html"
