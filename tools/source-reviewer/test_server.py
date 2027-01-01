@@ -7,6 +7,7 @@ from contextlib import chdir, closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
+from xml.etree import ElementTree
 
 import server
 
@@ -42,6 +43,145 @@ class ReviewerTest(unittest.TestCase):
         self.assertIn('id="L4" class="line local"', rows)
         self.assertIn("[AI] change &quot;y&quot; &amp; &lt;z&gt;", rows)
         self.assertIn('<span class="n">x</span>', rows)
+
+    def test_commit_details_include_body_and_require_reachable_commit(self):
+        base = server.git("rev-parse", "HEAD")
+        message = "Subject\n\n<details> & notes\n  indented"
+        self.path.write_text("new content")
+        self.commit(message)
+        head = server.git("rev-parse", "HEAD")
+        sha = head.decode().strip()
+        details = server.commit_details(head, sha)
+        self.assertEqual(details["message"], message)
+        self.assertEqual(details["files"], [{"status": "M", "path": str(self.path)}])
+        self.assertEqual(details["parents"], base.decode().strip())
+        self.assertEqual(details["author"], "Tester <tester@example.org>")
+        self.assertEqual(details["committer"], details["author"])
+        self.assertEqual(server.commit_details(head, details["parents"])["parents"], "")
+        for invalid in (sha, "HEAD", "--all", ""):
+            with self.assertRaises(FileNotFoundError):
+                server.commit_details(base, invalid)
+
+    def test_changed_files_follow_review_root_and_handle_renames(self):
+        base = server.git("rev-parse", "HEAD").decode().strip()
+        with chdir("src"):
+            self.assertEqual(server.changed_files(base, ""), [
+                {"status": "A", "path": self.path.name}
+            ])
+        renamed = "new & #1.py"
+        self.git("mv", str(self.path), f"src/{renamed}")
+        Path("outside").write_text("outside")
+        self.git("add", "outside")
+        self.git("commit", "-qm", "move source")
+        with chdir("src"):
+            self.assertEqual(server.changed_files("HEAD", base), [
+                {"status": "R", "from": self.path.name, "path": renamed}
+            ])
+            self.git("rm", "-q", renamed)
+            self.git("commit", "-qm", "delete source")
+            self.assertEqual(server.changed_files("HEAD", "HEAD^"), [
+                {"status": "D", "path": renamed}
+            ])
+
+    def test_revision_browsing_is_independent_of_the_checkout(self):
+        self.path.write_text("x = 42\ny = 2\nz = 3\n")
+        self.commit("[AI] update x")
+        sha = server.git("rev-parse", "HEAD").decode().strip()
+        self.git("mv", str(self.path), "src/renamed.py")
+        self.git("commit", "-qm", "rename")
+        Path("src/renamed.py").write_text("staged")
+        self.git("add", "src/renamed.py")
+        Path("src/renamed.py").write_text("local")
+        head = server.git("rev-parse", "HEAD")
+        index = server.git("ls-files", "--stage")
+        with chdir("src"):
+            view = server.revision_view(Path.cwd(), head, sha)
+            name = self.path.name
+            self.assertEqual(list(view.names), [name])
+            self.assertEqual(server.view_source(view, name).text, "x = 42\ny = 2\nz = 3")
+            html = server.page(name, view)
+            self.assertIn(f'&amp;rev={sha}', html)
+            self.assertIn('id="working"', html)
+            self.assertIn('class="line ai"', html)
+            self.assertEqual(server.tree_counts(view)[name], (1, 3))
+            key = list(server.view_source(view, name).origins[0].key)
+            self.assertTrue(server.mark(name, 1, key, True, [1, 2], sha, view))
+            self.assertEqual(server.tree_counts(view)[name], (0, 3))
+            with self.assertRaises(FileNotFoundError):
+                server.page("renamed.py", view)
+            with self.assertRaises(FileNotFoundError):
+                server.revision_view(Path.cwd(), head, "HEAD~1")
+        self.assertEqual(server.git("rev-parse", "HEAD"), head)
+        self.assertEqual(server.git("ls-files", "--stage"), index)
+        self.assertEqual(Path("src/renamed.py").read_text(), "local")
+        self.assertFalse(self.path.exists())
+
+    def test_revision_preview_limits_and_directory_scope(self):
+        Path("outside").write_text("outside")
+        Path("src/link").symlink_to("../outside")
+        Path("src/data").write_bytes(b"abc\0")
+        Path("src/large").write_bytes(b"x" * (1024 * 1024 + 1))
+        self.git("add", ".")
+        self.git("commit", "-qm", "more files")
+        head = server.git("rev-parse", "HEAD")
+        with chdir("src"):
+            view = server.revision_view(Path.cwd(), head, head.decode().strip())
+            self.assertEqual(set(view.names), {self.path.name, "data", "large"})
+            self.assertIn("Binary file", server.page("data", view))
+            self.assertIn("1 MiB", server.page("large", view))
+
+    def test_commit_counts_isolate_review_progress_in_the_active_view(self):
+        name = str(self.path)
+        self.path.write_text("x = 10\ny = 20\nz = 3\n")
+        self.commit("[AI] update x and y")
+        first = server.git("rev-parse", "HEAD").decode().strip()
+        self.path.write_text("x = 10\ny = 20\nz = 30\n")
+        self.commit("[AI] update z")
+        second = server.git("rev-parse", "HEAD").decode().strip()
+        origins = server.blame(name).origins
+        self.assertTrue(server.mark(name, 1, list(origins[0].key), True))
+        by_commit = {}
+        self.assertEqual(server.tree_counts(by_commit=by_commit)[name], (2, 3))
+        self.assertEqual(by_commit[name], {first: (1, 2), second: (1, 1)})
+        self.path.write_text("x = 10\ny = 99\nz = 30\n")
+        server.tree_counts(by_commit=by_commit)
+        self.assertEqual(by_commit[name][first], (0, 1))
+        view = server.revision_view(Path.cwd(), server.git("rev-parse", "HEAD"), first)
+        server.tree_counts(view, by_commit=by_commit)
+        self.assertEqual(by_commit[name], {first: (1, 2)})
+
+    def test_graph_tracks_merge_parents_and_line_origins(self):
+        base = server.git("rev-parse", "HEAD").decode().strip()
+        self.git("branch", "side")
+        self.path.write_text("x = 10\ny = 2\nz = 3\n")
+        self.commit('[AI] fix "x" & <x>')
+        ai = server.git("rev-parse", "HEAD").decode().strip()
+        self.git("checkout", "-q", "side")
+        self.path.write_text("x = 1\ny = 2\nz = 30\n")
+        self.commit("update z")
+        side = server.git("rev-parse", "HEAD").decode().strip()
+        self.git("merge", "-q", "-m", "join", ai)
+        head = server.git("rev-parse", "HEAD")
+        self.assertEqual(server.commit_details(head, head.decode().strip())["files"],
+                         [{"status": "M", "path": str(self.path)}])
+        graph = server.commit_graph(head)
+        svg = ElementTree.fromstring(graph)
+        self.assertNotIn(" style=", graph)
+        self.assertEqual((svg.get("width"), svg.get("height")), ("136", "60"))
+        nodes = svg.findall("circle")
+        self.assertEqual(len(nodes), 4)
+        self.assertEqual(svg.find("path").get("d").count("M"), 4)
+        self.assertEqual(len({node.get("cy") for node in nodes}), 2)
+        self.assertIn(f'id="commit-{ai}" class="ai-commit"', graph)
+        self.assertIn(f'id="commit-{base}" class="other-commit"', graph)
+        self.assertIn('data-message="[AI] fix &quot;x&quot; &amp; &lt;x&gt;"', graph)
+        self.assertIn('data-author="Tester"', graph)
+        self.assertRegex(graph, r'data-time="\d{4}-\d\d-\d\dT')
+        rows = server.source(str(self.path))[0]
+        for sha in (base, ai, side):
+            self.assertIn(f'data-sha="{sha}"', rows)
+            self.assertLessEqual(graph.index(base), graph.index(sha))
+            self.assertLess(graph.index(sha), graph.index(head.decode().strip()))
 
     def test_tree_is_limited_to_tracked_files_below_launch_directory(self):
         Path("other").write_text("outside")

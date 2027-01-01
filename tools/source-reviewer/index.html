@@ -8,39 +8,65 @@
   <link rel="stylesheet" href="/style.css">
   <script defer src="/review.js"></script>
 </head>
-<body data-version="$version" data-marks="$marks">
+<body data-revision="$revision" data-version="$version" data-marks="$marks">
   <svg class="symbols" aria-hidden="true">
     <symbol id="folder" viewBox="0 0 24 24"><path d="M3 6a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
     <symbol id="file" viewBox="0 0 24 24"><path d="M14 3H5v18h14V8zM14 3v6h5M9 13h6m-6 4h4"/></symbol>
+    <symbol id="branch-icon" viewBox="0 0 24 24"><circle cx="6" cy="5" r="2.5"/><circle cx="6" cy="19" r="2.5"/><circle cx="18" cy="5" r="2.5"/><path d="M6 8v8m0-1c0-6 12 0 12-7"/></symbol>
     <symbol id="up" viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></symbol>
   </svg>
   <header>
-    <button id="browse" aria-label="Toggle files"><svg><use href="#folder"/></svg></button>
+    <button id="browse" aria-label="Files" aria-controls="files" aria-keyshortcuts="Control+Shift+E" title="Toggle file browser (Ctrl+Shift+E)"><svg><use href="#folder"/></svg></button>
+    <button id="show-git" aria-label="Git" aria-controls="git" aria-keyshortcuts="Control+Shift+G" title="Toggle Git (Ctrl+Shift+G)"><svg><use href="#branch-icon"/></svg></button>
     <svg class="logo" viewBox="0 0 24 24"><path d="m8 6-6 6 6 6m8-12 6 6-6 6m-6 2 4-16"/></svg>
     <strong>Source Reviewer</strong>
     <span class="root">$root</span>
     <span class="branch">
-      <svg viewBox="0 0 24 24"><circle cx="6" cy="5" r="2.5"/><circle cx="6" cy="19" r="2.5"/><circle cx="18" cy="5" r="2.5"/><path d="M6 8v8m0-1c0-6 12 0 12-7"/></svg>
+      <svg><use href="#branch-icon"/></svg>
       $branch
     </span>
+    $working_link
+    <button id="hashes" aria-label="Commit hashes" title="Toggle commit hashes">
+      <svg viewBox="0 0 24 24"><path d="M5 9h16M3 15h16M10 3 6 21M18 3l-4 18"/></svg>
+    </button>
     <span hidden id="notice" role="status"></span>
   </header>
-  <aside>
-    <label class="search">
-      <svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
-      <input type="search" placeholder="Find a file" aria-label="Find a file">
-      <kbd>/</kbd>
-    </label>
-    <div class="filters">
-      <label><input id="only" type="checkbox">Unreviewed only</label>
-      <div class="units" role="group" aria-label="Unreviewed lines">
-        <button id="lines" aria-pressed="true">Lines</button>
-        <button id="percent" aria-label="Percentage" aria-pressed="false">%</button>
+  <aside id="sidebar">
+    <div id="divider" role="separator" aria-orientation="vertical" aria-label="Sidebar width"
+         aria-controls="sidebar" aria-valuemin="180" tabindex="0" title="Drag or use arrow keys to resize"></div>
+    <div id="files">
+      <label class="search">
+        <svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+        <input type="search" placeholder="Find a file" aria-label="Find a file">
+        <kbd>/</kbd>
+      </label>
+      <div class="filters">
+        <label><input id="only" type="checkbox">Unreviewed only</label>
+        <div class="units" role="group" aria-label="Unreviewed lines">
+          <button id="lines" data-unit="lines" aria-pressed="true">Lines</button>
+          <button id="percent" data-unit="percent" aria-label="Percentage" aria-pressed="false">%</button>
+        </div>
       </div>
+      <nav aria-label="Files" aria-busy="true">$tree</nav>
+      <p hidden id="error" role="status">Couldn’t load line counts. Refresh to try again.</p>
+      <p hidden id="empty">No matching files.</p>
     </div>
-    <nav aria-label="Files" aria-busy="true">$tree</nav>
-    <p hidden id="error" role="status">Couldn’t load line counts. Refresh to try again.</p>
-    <p hidden id="empty">No matching files.</p>
+    <article id="git" hidden aria-label="Git commit" aria-live="polite">
+      <h2>Commit <a id="checkout" title="Browse files at this commit"><code></code></a></h2>
+      <div id="message"></div>
+      <div id="changes" hidden>
+        <div class="filters">
+          <h3></h3>
+          <div class="units" role="group" aria-label="Unreviewed lines in changed files">
+            <button data-unit="lines" aria-pressed="true">Lines</button>
+            <button data-unit="percent" title="Unreviewed lines across the whole file" aria-pressed="false">File %</button>
+            <button data-unit="commit" title="Unreviewed share of this commit’s AI lines in this file" aria-pressed="false">Commit %</button>
+          </div>
+        </div>
+        <ul></ul>
+      </div>
+      <dl></dl>
+    </article>
   </aside>
   <main>
     <section>
@@ -53,6 +79,17 @@
       </div>
     </section>
     <div class="source">$content</div>
+    <details id="history" open>
+      <summary aria-keyshortcuts="Control+Shift+M" title="Toggle history (Ctrl+Shift+M)">History <span id="matches"></span>
+        <span class="ai-commit">AI</span><span class="other-commit">Other</span>
+      </summary>
+      <div id="graph">$graph</div>
+      <div id="commit-tip" hidden role="tooltip">
+        <strong></strong>
+        <div><code></code> · <span></span></div>
+        <time></time>
+      </div>
+    </details>
   </main>
 </body>
 </html>

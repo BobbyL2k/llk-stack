@@ -15,6 +15,36 @@ cd packages/llm-client
 uv run ../../tools/source-reviewer/server.py
 ```
 
+- Use the folder button or **Ctrl+Shift+E** to toggle the file browser.
+  Use the branch button or **Ctrl+Shift+G** for Git. Each shortcut opens
+  its view or collapses the sidebar if that view is already open.
+  Drag the right edge or focus the divider and press the left or right arrow key to resize it.
+- Use **#** to hide or show commit hashes. Review buttons and **Local** stay
+  visible. The browser remembers the width, desktop sidebar visibility and
+  hash setting. On small screens the file browser starts closed.
+- Toggle **History** with **Ctrl+Shift+M** or its heading. The browser remembers
+  this setting. The graph shows commits reachable from HEAD across the repository,
+  oldest on the left, with parents before children. Amber means `[AI]`, slate
+  means other commits. Blue rings identify the commits behind the cursor,
+  selected lines or dragged text. Local edits have no commit.
+  Hover a node or Tab into the graph and use **←** and **→** to see the
+  subject, author, short hash and local commit time. Click a node or press
+  **Enter** or **Space** on it to open Git with the full message, author,
+  committer, timestamps, hash and parents. Git starts at HEAD and remembers
+  the last inspected commit in the tab.
+- Click the short or full commit hash in Git to browse that revision. The
+  header shows the revision and a **Working tree** link to return to local
+  files. Switching views keeps the current path if available, otherwise
+  opens README.md or the first file. The revision is part of the URL, so
+  different tabs can browse different snapshots. Selecting another graph
+  node only changes the details until you click its hash.
+- **Changed files** lists changes under the launch directory, comparing merges
+  with their first parent. Click a path to open it in the active view.
+  **Lines** and **File %** share the file explorer setting and cover the whole
+  file. **Commit %** shows the share of AI lines attributed to the selected
+  commit in that file that remain unreviewed. For example, reviewing 3 of
+  its 4 lines leaves 25%. A dash means no applicable lines or no preview.
+  To include lines replaced by later edits, browse the commit itself.
 - Press `/` to search file paths and Enter to open the first match.
 - **Unreviewed only** keeps files with at least one amber line and hides
   folders with no matching files. It works alongside file search.
@@ -23,11 +53,18 @@ uv run ../../tools/source-reviewer/server.py
   including files hidden by the filter. Hover a number for the exact totals.
   Both settings persist in the browser.
 - Amber lines come from commits whose subjects start with `[AI]`.
-  Drag across the code, then click **[AI]** within the selection to mark
+  Drag across the code, then click **AI** within the selection to mark
   its AI lines read or **✓** to mark them unread. Partial lines and blank
   lines between the endpoints count. Local edits and other commits stay unchanged.
   Clicking either tag outside the selection affects only that line.
   The arrows jump between contiguous unread sections.
+- Click a line to place the cursor, or use **↑** and **↓** to move from
+  the first line or a linked line. Hold **Shift** while moving to extend or
+  shrink a selection. A plain arrow key returns to a single line.
+- Press **R** to toggle review on the cursor line or selection. If any AI
+  lines in the selection are unread, **R** marks them read. Otherwise it
+  marks them unread. Dragged text takes priority. Before placing the cursor
+  or after pressing **Esc**, **R** works on the line under the pointer.
 - Blue **Local** lines are uncommitted. Hover a hash to see the subject
   and original location. Click a line number for a link.
 
@@ -47,6 +84,11 @@ insertions and renames when Git preserves its origin. A rewritten commit
 with a new SHA gets a fresh review. No source text is stored in the overlay.
 
 ## Refresh and caching
+
+Historical views use `git ls-tree` and revision-specific `git blame` to read
+commits reachable from HEAD under the launch directory. They leave the
+working tree, index and HEAD untouched. Review marks share the same database
+and line origins across historical and working views.
 
 The server builds the tracked file list at startup. `watchfiles` listens for
 filesystem events in the launch directory and Git metadata directories.

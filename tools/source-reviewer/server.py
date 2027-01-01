@@ -70,7 +70,7 @@ def files() -> list[str]:
     return [name for name in tracked_files() if file_stamp(name) is not None]
 
 
-def tree(names: list[str], selected: str, prefix: str = "") -> str:
+def tree(names: list[str], selected: str, prefix: str = "", revision: str = "") -> str:
     folders: dict[str, list[str]] = {}
     leaves = []
     for name in names:
@@ -86,13 +86,16 @@ def tree(names: list[str], selected: str, prefix: str = "") -> str:
         items.append(
             f'<details{opened}><summary title="{escape(base)}"><svg><use href="#folder"/></svg>'
             f"<span>{escape(folder)}</span><small>…</small></summary>"
-            f"<div>{tree(folders[folder], selected, base)}</div></details>"
+            f"<div>{tree(folders[folder], selected, base, revision)}</div></details>"
         )
     for leaf in sorted(leaves, key=str.casefold):
         name = prefix + leaf
         active = ' aria-current="page"' if name == selected else ""
+        query = {"file": name}
+        if revision:
+            query["rev"] = revision
         items.append(
-            f'<a href="?{urlencode({"file": name})}" title="{escape(name)}"{active}>'
+            f'<a href="?{escape(urlencode(query))}" title="{escape(name)}"{active}>'
             f'<svg><use href="#file"/></svg><span>{escape(leaf)}</span><small>…</small></a>'
         )
     return "".join(items)
@@ -125,13 +128,17 @@ def set_read(path: Path, keys: list[Key], value: bool) -> None:
             db.executemany("DELETE FROM marks WHERE sha=? AND path=? AND line=?", keys)
 
 
+def ai_subject(subject: str) -> bool:
+    return subject.startswith("[AI]")
+
+
 class Origin(NamedTuple):
     key: Key
     subject: str
 
     @property
     def ai(self) -> bool:
-        return self.subject.startswith("[AI]") and bool(self.key[0].strip("0"))
+        return ai_subject(self.subject) and bool(self.key[0].strip("0"))
 
 
 class Blame(NamedTuple):
@@ -139,9 +146,10 @@ class Blame(NamedTuple):
     origins: list[Origin]
 
 
-def blame(name: str) -> Blame:
+def blame(name: str, revision: str = "") -> Blame:
     output = git(
-        "blame", "--porcelain", "--encoding=UTF-8", "--no-textconv", "--", name
+        "blame", "--porcelain", "--encoding=UTF-8", "--no-textconv",
+        *([revision] if revision else []), "--", name,
     )
     # Porcelain omits repeated metadata. The filename belongs to the original
     # commit and can differ from the current path after a rename.
@@ -217,6 +225,49 @@ class Snapshot(NamedTuple):
     folders: frozenset[str]
     stamps: dict[str, tuple[int, ...]]
     version: str
+
+    @property
+    def names(self):
+        return self.stamps.keys()
+
+
+class Revision(NamedTuple):
+    head: bytes  # Keep the full graph available when browsing an older tree.
+    version: str
+    blobs: dict[str, tuple[str, int]]
+
+    @property
+    def names(self):
+        return self.blobs.keys()
+
+
+type View = Snapshot | Revision
+
+
+@lru_cache(maxsize=8)
+def revision_view(root: Path, head: bytes, sha: str) -> Revision:
+    require_commit(head, sha)
+    blobs = {}
+    for record in git("ls-tree", "-rlz", sha, "--", ".").split(b"\0"):
+        info, _, raw = record.partition(b"\t")
+        if not info.startswith(b"100"):
+            continue
+        try:
+            name = raw.decode()
+        except UnicodeDecodeError:
+            continue
+        _, _, oid, size = info.split()
+        blobs[name] = oid.decode(), int(size)
+    return Revision(head, sha, blobs)
+
+
+@lru_cache(maxsize=256)
+def historical_source(root: Path, sha: str, name: str, oid: str, size: int) -> Blame | str:
+    if size > 1024 * 1024:
+        return "Preview limited to files up to 1 MiB."
+    if b"\0" in git("cat-file", "blob", oid):
+        return "Binary file. No source preview."
+    return blame(name, sha)
 
 
 # One entry per file. Never bake read marks into the Git data.
@@ -333,19 +384,42 @@ def parsed(
         return result
 
 
-def tree_counts(state: Snapshot | None = None) -> dict[str, tuple[int, int]]:
+def view_source(state: View, name: str, *, counting: bool = False) -> Blame | str:
+    if isinstance(state, Revision):
+        return historical_source(Path.cwd(), state.version, name, *state.blobs[name])
+    return parsed(name, state.head, state.stamps[name] if counting else None)
+
+
+type CommitCounts = dict[str, dict[str, tuple[int, int]]]
+
+
+def tree_counts(
+    state: View | None = None, *, by_commit: CommitCounts | None = None
+) -> dict[str, tuple[int, int]]:
     with scan_lock:
         state = state or snapshot()
         read = read_marks(review_path())
         counts = {}
-        for name in state.stamps:
+        for name in state.names:
             try:
-                result = parsed(name, state.head, state.stamps[name])
+                result = view_source(state, name, counting=True)
             except (OSError, subprocess.SubprocessError):
                 continue
             if isinstance(result, str):
                 continue
-            unread = sum(o.ai and o.key not in read for o in result.origins)
+            unread = 0
+            origins: dict[str, tuple[int, int]] = {}
+            for origin in result.origins:
+                if not origin.ai:
+                    continue
+                pending = origin.key not in read
+                unread += pending
+                if by_commit is not None:
+                    sha = origin.key[0]
+                    remaining, introduced = origins.get(sha, (0, 0))
+                    origins[sha] = remaining + pending, introduced + 1
+            if by_commit is not None and origins:
+                by_commit[name] = origins
             total = len(result.origins)
             counts[name] = unread, total
             parent = name.rpartition("/")[0]
@@ -356,9 +430,9 @@ def tree_counts(state: Snapshot | None = None) -> dict[str, tuple[int, int]]:
         return counts
 
 
-def source(name: str, head: bytes | None = None) -> tuple[str, int | None, int]:
+def source(name: str, state: View | None = None) -> tuple[str, int | None, int]:
     path = Path(name)
-    result = parsed(name, head or git("rev-parse", "HEAD"))
+    result = view_source(state, name) if state else parsed(name, git("rev-parse", "HEAD"))
     if isinstance(result, str):
         return f"<p>{result}</p>", None, 0
     text, origins = result
@@ -379,7 +453,7 @@ def source(name: str, head: bytes | None = None) -> tuple[str, int | None, int]:
         sha, filename, original = origin.key
         local = not sha.strip("0")
         kind = "local" if local else ""
-        label = "Local" if local else sha[:8]
+        label = "Local" if local else f'<span class="hash">{sha[:8]}</span>'
         title = (
             "Uncommitted change"
             if local
@@ -393,26 +467,131 @@ def source(name: str, head: bytes | None = None) -> tuple[str, int | None, int]:
             key = escape(json.dumps(origin.key))
             badge = (
                 f'<button class="mark" data-origin="{key}" aria-pressed="{str(marked).lower()}" '
-                f'aria-label="Mark line {n} as read" title="Click [AI] to mark read or ✓ to mark unread. Select text to apply to multiple lines."></button>'
+                f'aria-label="Mark line {n} as read" aria-keyshortcuts="R" '
+                'title="Click AI or ✓, or press R to toggle review. Select code for multiple lines."></button>'
             )
         rows.append(
-            f'<div id="L{n}" class="line {kind}">'
+            f'<div id="L{n}" class="line {kind}" data-sha="{sha}">'
             f'<span class="origin" title="{escape(title)}">{badge}{label}</span>'
             f'<a class="number" href="#L{n}">{n}</a><code>{code}</code></div>'
         )
     return "".join(rows), len(rows), count
 
 
-def page(selected: str | None, state: Snapshot | None = None) -> str:
+@lru_cache(maxsize=2)
+def commit_graph(head: bytes) -> str:
+    tip = head.decode().strip()
+    log = git(
+        "log",
+        "--date-order",
+        "--no-show-signature",
+        "--encoding=UTF-8",
+        "--format=%H %P%x00%cI%x00%an%x00%s",
+        tip,
+    )
+    records = log.decode(errors="replace").rstrip("\n").split("\n")
+    # Walk backwards from HEAD. Reserve a lane until its parent appears,
+    # keeping the first parent on the same lane whenever possible.
+    lanes: list[str | None] = [tip]
+    positions = {}
+    edges = []
+    nodes = []
+    for index, record in enumerate(records):
+        ids, timestamp, author, subject = record.split("\0", 3)
+        sha, *parents = ids.split()
+        lane = lanes.index(sha)
+        # Several branches can converge on the same ancestor.
+        lanes = [None if pending == sha else pending for pending in lanes]
+        x, y = 20 + (len(records) - index - 1) * 32, 18 + lane * 24
+        positions[sha] = x, y
+        for i, parent in enumerate(parents):
+            if i == 0:
+                lanes[lane] = parent
+            elif parent not in lanes:
+                if None not in lanes:
+                    lanes.append(None)
+                lanes[lanes.index(None)] = parent
+            edges.append((sha, parent, i == 0))
+        kind = "ai-commit" if ai_subject(subject) else "other-commit"
+        label = f"{sha[:8]} · {author} · {timestamp} · {subject}"
+        nodes.append(
+            f'<circle id="commit-{sha}" class="{kind}" cx="{x}" cy="{y}" r="6" '
+            f'tabindex="-1" role="button" aria-controls="git" aria-label="{escape(label)}" '
+            f'data-author="{escape(author)}" data-time="{timestamp}" '
+            f'data-message="{escape(subject)}"/>'
+        )
+
+    paths = []
+    for child, parent, first_parent in edges:
+        x, y = positions[child]
+        px, py = positions[parent]
+        # Bend near the end that branches, leaving intervening nodes clear.
+        if y == py:
+            paths.append(f"M{px} {py}H{x}")
+            continue
+        bend = px + 16 if first_parent else x - 16
+        paths.append(f"M{px} {py}H{bend - 12}c12 0 12 {y - py} 24 {y - py}H{x}")
+    width = len(records) * 32 + 8
+    height = max(y for _, y in positions.values()) + 18
+    return (
+        f'<svg width="{width}" height="{height}" aria-label="Commit history">'
+        f'<path d="{"".join(paths)}"/>{"".join(reversed(nodes))}</svg>'
+    )
+
+
+def changed_files(sha: str, parents: str) -> list[dict[str, str]]:
+    # Compare merges to their first parent. Keep paths relative to the review root.
+    revisions = [parents.split()[0], sha] if parents else ["--root", sha]
+    data = git(
+        "diff-tree", "-r", "--no-commit-id", "--relative", "--name-status",
+        "-M", "-z", *revisions, "--",
+    )
+    fields = iter(data.decode(errors="backslashreplace").split("\0")[:-1])
+    changes = []
+    for status in fields:
+        path = next(fields)
+        change = {"status": status[0], "path": path}
+        if status.startswith(("R", "C")):
+            change["from"] = path
+            change["path"] = next(fields)
+        changes.append(change)
+    return changes
+
+
+@lru_cache(maxsize=128)
+def require_commit(head: bytes, sha: str) -> None:
+    tip = head.decode().strip()
+    if len(sha) != len(tip) or not re.fullmatch("[0-9a-f]+", sha):
+        raise FileNotFoundError
+    try:
+        git("merge-base", "--is-ancestor", sha, tip)
+    except subprocess.CalledProcessError as error:
+        raise FileNotFoundError from error
+
+
+def commit_details(head: bytes, sha: str) -> dict[str, object]:
+    require_commit(head, sha)
+    data = git(
+        "show", "-s", "--no-show-signature", "--encoding=UTF-8",
+        "--format=%an <%ae>%x00%aI%x00%cn <%ce>%x00%cI%x00%P%x00%B", sha, "--",
+    )
+    fields = ("author", "authored", "committer", "committed", "parents", "message")
+    values = data.decode(errors="replace").rstrip("\n").split("\0", 5)
+    details = dict(zip(fields, values, strict=True))
+    return {**details, "files": changed_files(sha, details["parents"])}
+
+
+def page(selected: str | None, state: View | None = None) -> str:
     state = state or snapshot()
-    names = list(state.stamps)
+    names = list(state.names)
+    revision = state.version if isinstance(state, Revision) else ""
     if selected is None:
         selected = "README.md" if "README.md" in names else min(names, default="")
     elif selected not in names:
         raise FileNotFoundError
     marks = review_version()
     content, total, count = (
-        source(selected, state.head)
+        source(selected, state)
         if selected
         else ("<p>No tracked files here.</p>", 0, 0)
     )
@@ -421,8 +600,10 @@ def page(selected: str | None, state: Snapshot | None = None) -> str:
         version=state.version,
         marks=marks,
         root=escape(Path.cwd().name),
-        branch=escape(state.branch or "Detached HEAD"),
-        tree=tree(names, selected),
+        branch=revision[:8] if isinstance(state, Revision) else escape(state.branch or "Detached HEAD"),
+        revision=revision,
+        working_link=f'<a id="working" href="?{urlencode({"prefer": selected})}">Working tree</a>' if revision else "",
+        tree=tree(names, selected, revision=revision),
         parent=escape(parent.replace("/", " / ") + " / " if parent else ""),
         leaf=escape(leaf or "Source Reviewer"),
         total=f"{total} line" + ("" if total == 1 else "s")
@@ -432,6 +613,7 @@ def page(selected: str | None, state: Snapshot | None = None) -> str:
         lines=total or 0,
         hidden="hidden" if total is None else "",
         content=content,
+        graph=commit_graph(state.head),
     )
 
 
@@ -442,19 +624,20 @@ def mark(
     read: bool,
     selection: list[int] | None = None,
     version: str | None = None,
-    state: Snapshot | None = None,
+    state: View | None = None,
 ) -> bool:
     """Validate the clicked origin and any selected range before writing."""
     state = state or snapshot()
     # A click can arrive during the event debounce window.
-    if (
-        name not in state.stamps
-        or file_stamp(name) != state.stamps[name]
+    if name not in state.names:
+        return False
+    if isinstance(state, Snapshot) and (
+        file_stamp(name) != state.stamps[name]
         or git("rev-parse", "HEAD") != state.head
         or name not in tracked_files(name)
     ):
         return False
-    data = parsed(name, state.head)
+    data = view_source(state, name)
     if isinstance(data, str) or not 1 <= line <= len(data.origins):
         return False
     origin = data.origins[line - 1]
@@ -467,7 +650,9 @@ def mark(
             return False
         # One origin only authenticates the clicked line. A selection also
         # requires the snapshot used to render all the other lines.
-        if state.version != version or stamp(Path(name)) != state.stamps[name]:
+        if state.version != version or (
+            isinstance(state, Snapshot) and stamp(Path(name)) != state.stamps[name]
+        ):
             return False
         keys = [o.key for o in data.origins[first - 1 : last] if o.ai]
     set_read(review_path(), keys, read)
@@ -540,13 +725,19 @@ class Handler(BaseHTTPRequestHandler):
             ):
                 raise ValueError
             assert isinstance(self.server, ReviewServer)
+            revision = body.get("rev", "")
+            if not isinstance(revision, str):
+                raise ValueError
+            state = self.server.state
+            if revision:
+                state = revision_view(Path.cwd(), state.head, revision)
             if not mark(
-                name, line, key, read, selection, body.get("version"), self.server.state
+                name, line, key, read, selection, body.get("version"), state
             ):
                 self.send_error(409, "Line attribution changed")
                 return
             self.respond("application/json", json.dumps({"marks": review_version()}))
-        except (ValueError, TypeError, KeyError):
+        except (ValueError, TypeError, KeyError, FileNotFoundError):
             self.send_error(400)
         except (OSError, sqlite3.Error, subprocess.SubprocessError):
             self.send_error(500, "Could not save read mark")
@@ -558,27 +749,42 @@ class Handler(BaseHTTPRequestHandler):
         url = urlsplit(self.path)
         if url.path in ASSETS:
             mime, body = ASSETS[url.path]
-        elif url.path in ("/", "/counts", "/version"):
+        elif url.path in ("/", "/counts", "/version", "/commit"):
             try:
                 assert isinstance(self.server, ReviewServer)
                 state = self.server.state
+                query = parse_qs(url.query)
+                revision = query.get("rev", [""])[0]
+                if revision:
+                    state = revision_view(Path.cwd(), state.head, revision)
                 if url.path == "/version":
-                    name = parse_qs(url.query).get("file", [""])[0]
+                    name = query.get("file", [""])[0]
                     mime, body = (
                         "application/json",
                         json.dumps(
                             {
                                 "version": state.version,
-                                "exists": name in state.stamps,
+                                "exists": name in state.names,
                                 "marks": review_version(),
                             }
                         ),
                     )
+                elif url.path == "/commit":
+                    sha = query.get("sha", [""])[0]
+                    mime, body = "application/json", json.dumps(commit_details(state.head, sha))
                 elif url.path == "/counts":
-                    mime, body = "application/json", json.dumps(tree_counts(state))
+                    by_commit: CommitCounts = {}
+                    counts = tree_counts(state, by_commit=by_commit)
+                    mime, body = "application/json", json.dumps(
+                        {"counts": counts, "byCommit": by_commit}
+                    )
                 else:
                     mime = "text/html"
-                    body = page(parse_qs(url.query).get("file", [None])[0], state)
+                    selected = query.get("file", [None])[0]
+                    preferred = query.get("prefer", [None])[0]
+                    if not selected and preferred in state.names:
+                        selected = preferred
+                    body = page(selected, state)
             except FileNotFoundError:
                 self.send_error(404, "File not found in this directory")
                 return
