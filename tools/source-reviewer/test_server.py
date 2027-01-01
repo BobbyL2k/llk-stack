@@ -287,7 +287,7 @@ class ReviewerTest(RepositoryTestCase):
         with closing(sqlite3.connect(server.review_path())) as db:
             self.assertEqual(db.execute("SELECT * FROM comment_links").fetchall(), [])
 
-    def test_link_requires_current_source_and_pending_important_comment(self):
+    def test_link_requires_current_source_and_pending_comment(self):
         state = server.snapshot()
         self.assertTrue(self.add_note(state))
         link = {
@@ -295,8 +295,6 @@ class ReviewerTest(RepositoryTestCase):
             "original": "Check this", "version": state.version,
             "link_version": self.notes()[0]["link_version"],
         }
-        self.assertFalse(server.link_comment(state, link))
-        self.assertTrue(server.set_important(state, {**link, "important": True}))
         self.assertTrue(server.resolve_comment(1, True))
         self.assertFalse(server.link_comment(state, link))
         self.assertTrue(server.resolve_comment(1, False))
@@ -312,6 +310,81 @@ class ReviewerTest(RepositoryTestCase):
         self.assertEqual(self.notes()[0]["ranges"], [[1, 2]])
         self.path.write_text("x = 1\ncompletely different\n")
         self.assertEqual(self.notes()[0]["ranges"], [[1, 1]])
+
+    def change_links(self, state, note, mode, first, last, file=None):
+        return server.link_comment(state, {
+            "id": note["id"], "mode": mode, "first": first, "last": last,
+            "file": file or str(self.path), "version": state.version,
+            "link_version": note["link_version"], "original": note["text"],
+        })
+
+    def test_unstarred_links_split_and_keep_other_files_and_comments(self):
+        Path("other.py").write_text("another\n")
+        self.git("add", "other.py")
+        self.git("commit", "-qm", "add example")
+        state = server.snapshot()
+        self.assertTrue(self.add_note(state, 1, 3))
+        self.assertTrue(self.add_note(state, 2, 2, "Separate comment"))
+        first = next(note for note in self.notes() if note["id"] == 1)
+        self.assertTrue(self.change_links(state, first, "add", 1, 1, "other.py"))
+        self.assertFalse(self.change_links(state, first, "unlink", 2, 2))  # stale version
+        linked = next(note for note in self.notes() if note["id"] == 1)
+        self.assertTrue(self.change_links(state, linked, "unlink", 2, 2))
+        result = {(n["id"], n["file"]): n for n in self.notes()}
+        split = result[1, str(self.path)]
+        self.assertEqual(split["ranges"], [[1, 1], [3, 3]])
+        self.assertEqual(result[2, str(self.path)]["ranges"], [[2, 2]])
+        self.assertEqual(result[1, "other.py"]["ranges"], [[1, 1]])
+        self.assertFalse(self.change_links(state, split, "unlink", 2, 2))
+        self.assertTrue(self.change_links(state, split, "unlink", 1, 3))
+        other, = [n for n in self.notes() if n["id"] == 1]
+        self.assertFalse(other["important"])
+        self.assertEqual(other["file"], "other.py")
+        self.assertFalse(self.missing_notes())
+        with closing(sqlite3.connect(server.review_path())) as db:
+            self.assertFalse(decisions.exists(db, "important_comments"))
+
+    def test_last_unlink_preserves_comment_for_comparison_and_reattachment(self):
+        state = server.snapshot()
+        self.assertTrue(self.add_note(state, 1, 2))
+        original = server.comment_context(state, 1)
+        self.assertTrue(self.change_links(state, self.notes()[0], "unlink", 1, 2))
+        self.assertEqual(self.notes(), [])
+        note, = self.missing_notes()
+        self.assertTrue(note["unlinked"])
+        self.assertEqual(note["files"], [str(self.path)])
+        self.assertFalse(note["important"])
+        self.assertEqual(server.comment_context(state, 1), original)
+        self.assertFalse(self.change_links(state, note, "unlink", 1, 1))
+        self.assertTrue(self.change_links(state, note, "add", 3, 3))
+        self.assertEqual(self.notes()[0]["ranges"], [[3, 3]])
+        self.assertFalse(self.missing_notes())
+        self.assertEqual(server.comment_context(state, 1, original=True), original)
+        self.assertTrue(self.change_links(state, self.notes()[0], "replace", 2, 2))
+        self.assertEqual(self.notes()[0]["ranges"], [[2, 2]])
+
+    def test_unlink_after_local_lines_are_committed_keeps_star(self):
+        self.path.write_text("x = 1\nchanged\nchanged\nz = 3\n")
+        state = server.snapshot()
+        self.assertTrue(self.add_note(state, 2, 3))
+        self.assertTrue(server.set_important(state, {
+            "id": 1, "file": str(self.path), "version": state.version, "important": True,
+        }))
+        self.commit("save local edits")
+        state = server.snapshot()
+        self.assertTrue(self.change_links(state, self.notes()[0], "unlink", 2, 2))
+        note, = self.notes()
+        self.assertTrue(note["important"])
+        self.assertEqual(note["ranges"], [[3, 3]])
+        self.assertTrue(self.change_links(state, note, "unlink", 3, 3))
+        saved, = self.notes()
+        self.assertEqual(saved["ranges"], [])
+        self.assertTrue(saved["important"])
+        self.assertTrue(saved["unlinked"])
+        self.assertEqual(self.missing_notes()[0]["id"], saved["id"])
+        self.assertTrue(server.set_important(state, {"id": 1, "important": False}))
+        self.assertTrue(self.change_links(state, self.missing_notes()[0], "add", 4, 4))
+        self.assertEqual(self.notes()[0]["ranges"], [[4, 4]])
 
     def test_subtree_cannot_drop_links_outside_its_scope(self):
         Path("root.txt").write_text("root\n")

@@ -256,7 +256,7 @@ document.addEventListener('keydown', event => {
     else if (event.key.toLowerCase() === 'y') {
       commentButton.click();
       if (!commentView.hidden) {
-        const first = commentView.querySelector('.edit-comment') || commentView.querySelector('.compare-comment');
+        const first = commentView.querySelector(scope.value === 'missing' ? '.compare-comment' : '.edit-comment');
         (first || commentButton).focus();
       }
     } else historyPanel.open = !historyPanel.open;
@@ -528,12 +528,13 @@ graph.onkeydown = event => {
 };
 
 // On a one-line step the old cursor either joins the range or leaves it.
-function moveCursor(line, extend = false) {
+function moveCursor(line, extend = false, start = null) {
   if (!line) return;
   if (extend && cursor) {
     if (!line.classList.contains('selected')) cursor.classList.add('selected');
   } else {
     for (const row of source.querySelectorAll('.selected')) row.classList.remove('selected');
+    for (let row = start; row && row !== line; row = row.nextElementSibling) row.classList.add('selected');
   }
   cursor?.classList.remove('cursor');
   cursor = line;
@@ -545,9 +546,18 @@ function moveCursor(line, extend = false) {
 
 function followLink() {
   // Deferred scripts can run before the browser applies :target on a new tab.
-  const target = /^#L\d+$/.test(location.hash) && document.getElementById(location.hash.slice(1));
-  moveCursor(target || source.querySelector('.line'));
-  cursorActive = !!target;
+  const match = /^#L(\d+)(?:-L(\d+))?$/.exec(location.hash);
+  const first = match && document.getElementById('L' + match[1]);
+  if (!first) {
+    moveCursor(source.querySelector('.line'));
+    cursorActive = false;
+    return;
+  }
+  const last = Number(match[2]) > Number(match[1]) && document.getElementById('L' + match[2]);
+  window.getSelection().removeAllRanges();
+  moveCursor(last || first, false, first);
+  cursor.querySelector('.number').focus({preventScroll: true});
+  first.scrollIntoView({block: 'center'});
 }
 if (!guided) {
   followLink();
@@ -628,6 +638,7 @@ document.addEventListener('keydown', event => {
     return;
   }
   if (event.key === 'Escape') {
+    if (cursorActive || !selection.isCollapsed) event.preventDefault();
     selection.removeAllRanges();
     moveCursor(cursor);
     cursorActive = false;

@@ -68,18 +68,10 @@ function renderMissingComments() {
     file.textContent = path;
     const text = document.createElement('div');
     text.textContent = comment.text;
-    const actions = document.createElement('footer');
     const label = document.createElement('code');
-    label.textContent = comment.revision.slice(0, 8) || 'Working tree';
-    const status = document.createElement('button');
-    status.textContent = comment.resolved ? 'Reopen' : 'Resolve';
-    status.onclick = () => changeFlag(status, '/comments/status', {
-      id: comment.id, resolved: !comment.resolved, original: comment.text
-    });
-    actions.append(label, compareButton(comment.id));
-    appendLinkActions(actions, comment);
-    actions.append(status);
-    row.append(file, starButton(comment), text, actions);
+    label.textContent = comment.unlinked ? 'Unlinked' : comment.revision.slice(0, 8) || 'Working tree';
+    file.append(label);
+    row.append(file, starButton(comment), text, commentActions(comment));
     commentList.append(row);
   }
   commentList.scrollTop = scroll;
@@ -214,7 +206,7 @@ function updateComparisonStatus(comment) {
   resolveComparison.disabled = false;
   const actions = $('#comparison-actions');
   actions.replaceChildren(starButton(comment));
-  if (comment.relinked && missingComments.some(item => item.id === comment.id)) {
+  if (comment.relinked && !comment.unlinked && missingComments.some(item => item.id === comment.id)) {
     actions.append(action(comparingOriginal ? 'Current links' : 'Original lines',
       () => openComparison(comment.id, !comparingOriginal)));
   }

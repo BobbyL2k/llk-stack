@@ -486,7 +486,7 @@ def valid_comment(text: object) -> bool:
     return isinstance(text, str) and bool(text.strip()) and len(text) <= 8000
 
 
-def selected_comment_keys(state: View, body: dict) -> list[Key]:
+def selected_comment_keys(state: View, body: dict, *, include_aliases: bool = False) -> list[Key]:
     name, first, last = (body[k] for k in ("file", "first", "last"))
     if not (isinstance(name, str) and type(first) is int and type(last) is int):
         raise ValueError
@@ -502,8 +502,14 @@ def selected_comment_keys(state: View, body: dict) -> list[Key]:
         return []
     if isinstance(state, Snapshot) and file_stamp(name) != state.stamps[name]:
         return []
-    anchors = comment_keys(data, name, state.head.decode().strip())
-    return list(islice(anchors, first - 1, last))
+    tip = state.head.decode().strip()
+    keys = list(islice(comment_keys(data, name, tip), first - 1, last))
+    if include_aliases:
+        # A working edit may have been committed since the comment was made.
+        # Remove the same identities that can light up the line in the reader.
+        for aliases in local_aliases(comment_index(review_path()), data, name, tip):
+            keys.extend(islice(aliases, first - 1, last))
+    return keys
 
 
 def add_comment(state: View, body: dict) -> bool:
@@ -530,6 +536,7 @@ class Comment(NamedTuple):
     resolved: bool
     important: bool
     relinked: bool
+    unlinked: bool
     link_version: str
 
 
@@ -601,13 +608,14 @@ def comment_index(path: Path, *, original: bool = False) -> CommentIndex:
                 )
             }
         prefix = repository_prefix() if stars else ""
-        for number, rev, text, anchors, resolved in db.execute(
+        for number, rev, text, created, resolved in db.execute(
             "SELECT id, revision, body, anchors, resolved FROM comments ORDER BY id"
         ):
-            anchors = links.get(number, anchors)
+            anchors = links.get(number, created)
+            keys = json.loads(anchors)
             comment = Comment(
                 number, rev, text, bool(resolved), number in stars,
-                number in links, link_version(anchors),
+                number in links, not keys, link_version(anchors),
             )
             if comment.important:
                 name, ranges, revision = stars[number]
@@ -616,7 +624,9 @@ def comment_index(path: Path, *, original: bool = False) -> CommentIndex:
                         **comment._asdict(), "file": name.removeprefix(prefix),
                         "ranges": [], "savedRanges": json.loads(ranges), "savedRevision": revision,
                     }
-            for sha, path_name, line in json.loads(anchors):
+            # With no active links, use the immutable creation anchors only
+            # for scope and comparison. They must never mark live lines.
+            for sha, path_name, line in keys or json.loads(created):
                 key = (sha, path_name, line)
                 index.anchors.setdefault(key, []).append(comment)
                 # A later link in a sibling directory can move the saved
@@ -646,13 +656,17 @@ def later_commits(root: Path, name: str, base: str, tip: str) -> tuple[str, ...]
     return tuple(output.decode().splitlines())
 
 
-def file_comments(index: CommentIndex, data: Blame, name: str, tip: str) -> list[dict]:
-    # Keep separate runs when edits split a commented range.
-    matches: dict[Comment, list[list[int]]] = {}
-    aliases = [
+def local_aliases(index: CommentIndex, data: Blame, name: str, tip: str) -> list[Generator[Key]]:
+    return [
         comment_keys(data, name, base, frozenset(later_commits(Path.cwd(), name, base, tip)))
         for base in index.local_bases.get(str(Path(name).absolute()), ())
     ]
+
+
+def file_comments(index: CommentIndex, data: Blame, name: str, tip: str) -> list[dict]:
+    # Keep separate runs when edits split a commented range.
+    matches: dict[Comment, list[list[int]]] = {}
+    aliases = local_aliases(index, data, name, tip)
     for n, origin in enumerate(data.origins, 1):
         attached = index.anchors.get(origin.key, ())
         for keys in aliases:
@@ -660,6 +674,8 @@ def file_comments(index: CommentIndex, data: Blame, name: str, tip: str) -> list
             if key != origin.key:
                 attached = [*attached, *index.anchors.get(key, ())]
         for comment in attached:
+            if comment.unlinked:
+                continue
             runs = matches.setdefault(comment, [])
             if runs and runs[-1][1] == n:
                 continue
@@ -755,12 +771,18 @@ def scoped_anchors(index: CommentIndex) -> Generator[tuple[Comment, str, Key]]:
 
 
 def link_comment(state: View, body: dict) -> bool:
-    """Attach a working-tree selection, checking the note again under the write lock."""
+    """Change a pending comment's active links without changing its importance."""
     number, mode = body["id"], body["mode"]
-    if (type(number) is not int or not 0 < number < 2**63 or mode not in ("add", "replace")
-            or not valid_comment(body["original"]) or not isinstance(body["link_version"], str)):
+    if (
+        type(number) is not int or not 0 < number < 2**63
+        or mode not in ("add", "replace", "unlink")
+        or not valid_comment(body["original"]) or not isinstance(body["link_version"], str)
+    ):
         raise ValueError
-    if not isinstance(state, Snapshot) or not (keys := selected_comment_keys(state, body)):
+    if not isinstance(state, Snapshot):
+        return False
+    keys = selected_comment_keys(state, body, include_aliases=mode == "unlink")
+    if not keys:
         return False
     path, prefix, root = review_path(), repository_prefix(), Path.cwd()
     if not path.exists():
@@ -768,14 +790,19 @@ def link_comment(state: View, body: dict) -> bool:
     with closing(sqlite3.connect(path)) as db, db:
         db.execute("PRAGMA foreign_keys = ON")
         db.execute("BEGIN IMMEDIATE")
-        if not decisions.exists(db, "important_comments"):
+        if not decisions.exists(db, "comments"):
             return False
         row = db.execute(
-            "SELECT c.anchors, i.path FROM comments c JOIN important_comments i ON c.id=i.comment_id "
-            "WHERE c.id=? AND c.body=? AND c.resolved=0", (number, body["original"]),
+            "SELECT anchors FROM comments WHERE id=? AND body=? AND resolved=0",
+            (number, body["original"]),
         ).fetchone()
         if not row:
             return False
+        star = None
+        if decisions.exists(db, "important_comments"):
+            star = db.execute(
+                "SELECT path FROM important_comments WHERE comment_id=?", (number,)
+            ).fetchone()
         override = None
         if decisions.exists(db, "comment_links"):
             override = db.execute(
@@ -785,24 +812,43 @@ def link_comment(state: View, body: dict) -> bool:
         if link_version(anchors) != body["link_version"]:
             return False
         existing = [tuple(key) for key in json.loads(anchors)]
-        scoped = [scoped_path(key, prefix, root) for key in existing]
-        if not any(scoped) and not row[1].startswith(prefix):
+        scoped = [scoped_path(key, prefix, root) for key in existing or json.loads(row[0])]
+        if not any(scoped) and not (star and star[0].startswith(prefix)):
             return False
-        if mode == "replace" and not all(scoped):
+        if mode == "replace" and existing and not all(scoped):
             raise decisions.Conflict("Some links are outside this directory. Replace them from the repository root.")
         if file_stamp(body["file"]) != state.stamps[body["file"]]:
             return False
         if mode == "add":
             keys = list(dict.fromkeys([*existing, *keys]))
+        elif mode == "unlink":
+            selected = set(keys)
+            keys = [key for key in existing if key not in selected]
+            if len(keys) == len(existing):
+                return False
         db.execute(SCHEMA["comment_links"])
         db.execute(
             "INSERT INTO comment_links VALUES (?, ?) ON CONFLICT(comment_id) "
             "DO UPDATE SET anchors=excluded.anchors", (number, json.dumps(keys)),
         )
-        db.execute(
-            "UPDATE important_comments SET path=?, ranges=?, revision='' WHERE comment_id=?",
-            (prefix + body["file"], json.dumps([[body["first"], body["last"]]]), number),
-        )
+        if star and mode != "unlink":
+            db.execute(
+                "UPDATE important_comments SET path=?, ranges=?, revision='' WHERE comment_id=?",
+                (prefix + body["file"], json.dumps([[body["first"], body["last"]]]), number),
+            )
+        elif star and (not keys or star[0] == prefix + body["file"]):
+            # Don't keep a deliberately removed range as the saved location.
+            for key in keys or json.loads(row[0]):
+                name = scoped_path(key, prefix, root)
+                if name:
+                    sha, _, line = key
+                    local = sha.startswith("local:") or not keys
+                    db.execute(
+                        "UPDATE important_comments SET path=?, ranges=?, revision=? WHERE comment_id=?",
+                        (prefix + name, json.dumps([] if local else [[line, line]]),
+                         "" if local else sha, number),
+                    )
+                    break
     return True
 
 
@@ -991,7 +1037,7 @@ def comment_sources(state: Snapshot, number: int, *, original: bool = False) -> 
     for comment, name, key in scoped_anchors(index):
         if comment.id != number:
             continue
-        revision = "" if comment.relinked else comment.revision
+        revision = "" if comment.relinked and not comment.unlinked else comment.revision
         sha, _, line = key
         if sha.startswith("local:"):
             local.setdefault((name, sha.split(":")[1]), set()).add(key)

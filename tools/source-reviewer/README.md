@@ -157,13 +157,13 @@ Press **?** for the shortcut guide. The main keyboard actions are
 | **A**, **Shift+Enter** | Toggle the open file in the selected queue, or add the first file search match |
 | **[**, **]** | Previous or next file while reading a file queue |
 | **Shift+Enter** in the reader | Finish a queued file without changing review marks |
-| **L** | Add the selected lines to a pinned comment |
+| **L**, **Shift+L** | Link or unlink selected lines on a pinned comment |
 | **P**, **/** | Plan a batch in the queue |
 | **J**, **K** | Next or previous section, or unread block in Files |
 | **E**, **S**, **U** | Read on or review and advance, save for later, undo |
 | **F**, **D**, **T** | Full file, original diff, tests and references |
 | **↑**, **↓**, **Shift+↑/↓** | Move the cursor or extend and shrink a line selection |
-| **Ctrl+A**, **Esc** | Select all displayed source lines or clear the selection |
+| **Ctrl+A**, **Esc** | Select all displayed source lines or clear them. Press Esc again to deselect a pinned comment |
 | **R** | Toggle the cursor line, selected lines or hovered line |
 | **C**, **Ctrl+Enter** | Add or edit a comment, save it |
 | **Ctrl+Shift+E**, **Ctrl+Shift+G**, **Ctrl+Shift+Y** | Files, Commits, Comments |
@@ -215,12 +215,25 @@ Local edits and human-authored lines are excluded from review marks.
 - Star an important comment to keep it available after a rewrite.
   **Show important outside scope** adds a separate group with the saved
   path and range where necessary. In-scope stars appear normally.
-- Pending comments in scope start selected. Outside comments start unchecked.
-  **All** and **None** update the selection. **Resolve** excludes a comment
-  from export. **Reopen** makes it pending again.
-- **Export** previews repository-relative file paths, line numbers and the
-  selected text. Use **Copy** to hand it to an agent. Historical exports
-  identify the revision because line numbers can differ locally.
+
+### Export selected comments
+
+1. Choose a scope. Pending comments in scope start checked. Outside
+   comments start unchecked. Use the checkboxes, **All** or **None** to
+   choose what to export. Following a link to another file keeps your
+   choices within the same scope. Resolved comments stay excluded until reopened.
+2. Click **Export**. In the preview, choose **In-scope links** (the default)
+   or **All links**.
+   For example, a comment on both an implementation and a test appears once
+   in **Current file**. The first option exports just this file’s locations.
+   The second includes the test and implementation locations in the current
+   snapshot. Neither option changes the checked comments. An explicitly
+   checked outside comment with no in-scope links exports as text alone
+   with **In-scope links**.
+3. Check the repository-relative paths, line numbers and comment text,
+   then click **Copy**. The tab remembers the link option for this workspace.
+   When browsing history, the sidebar and preview both warn that line
+   numbers may differ from the working tree. The export includes the revision.
 
 ### Verify a possible fix
 
@@ -240,25 +253,31 @@ usual list with their surviving lines. Verification is separate from export.
    with **☆**. You can star a comment in the list or in **Compare** even
    after a file is deleted. Use **← / →** for the other comments.
 
-### Link an important comment to new code
+### Link one comment to several sections
 
-1. Choose **Important · pending** in working-tree Comments. This includes
-   starred comments with no matching lines. Click **Link lines** to pin one
-   above the reader in this tab. In **Compare**, **Link here…** takes you to
-   the corresponding working-tree block with the comment pinned.
-2. Browse files as usual. Click a line, extend with **Shift+↑/↓**, or drag
-   across code. **L** or **Add link** keeps all existing links and attaches
-   the selection. You can repeat this across files. **Replace…** asks for
-   confirmation before replacing the entire active set with the selection.
-3. Click the pinned text to check the comment and its locations. **Done**
-   unpins it and returns to the important list. The comment stays pending
-   until you resolve it. **Original** shows the initial comparison even
-   after you replace the links.
+1. In working-tree **Comments**, click a pending comment’s file and line
+   numbers to pin it and select that exact range in the reader. **Link lines**
+   pins a comment without moving the cursor, including a comment under
+   **No surviving lines**. In **Compare**, **Link here…** jumps to the
+   nearby working-tree block. A star is optional.
+2. Browse files in the same tab. Click a line, extend with **Shift+↑/↓**,
+   or drag across code. Press **L** or choose **Add link** to attach the
+   selection. Repeat for other sections or files. Strong purple markers
+   show the pinned comment’s lines.
+3. **Shift+L** or **Unlink** immediately removes the links within your
+   selection. The selection stays in place. Press **L** to link the full
+   selection again. Removing the middle of a range splits it into two.
+   **Replace…** asks for confirmation before replacing all active links.
+4. Click the pinned text to find its card. Click **Deselect** on the card
+   or above the reader to stop linking without changing any links. In the
+   reader, **Esc** clears selected lines, then **Esc** deselects the comment.
+   Pinning and deselecting leave the export checkboxes alone.
 
-A comment appears once in the sidebar and export, with all its matching
-locations in the chosen scope. **Current file** includes only that file’s
-locations. A comment returns to **No surviving lines** when its last active
-line disappears. Saved locations with no surviving lines are labeled as such.
+The original lines are the ones you commented on at creation. Active links
+start on those same lines and determine where the comment appears now.
+**Original** lets you compare the initial lines even after changing links.
+Unlinking the last line keeps the comment under **No surviving lines**,
+where you can compare the code, attach new lines or resolve it.
 
 Comments on committed lines follow blame origins. For working-tree
 comments, the original excerpts can come from several commits. Uncommitted

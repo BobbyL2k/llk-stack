@@ -439,8 +439,11 @@ body:has(#working) .branch { flex: none; color: var(--amber); background: var(--
 #comment-list .resolved { color: var(--muted); background: transparent; }
 #comment-list footer { grid-column: 1 / -1; display: flex; flex-wrap: wrap; justify-content: flex-end; }
 #comments > footer { border-top: 1px solid var(--border); padding-top: 10px; }
-#historical-warning, dialog [role=alert] { color: var(--amber); font-size: 12px; }
+.historical-warning, dialog [role=alert] { color: var(--amber); font-size: 12px; }
 #historical-warning { flex: 1 1 120px; }
+#export-warning { padding: 8px 10px; background: var(--warm); border-left: 3px solid var(--gold); }
+#export-preview .dialog-heading { flex-wrap: wrap; }
+#export-preview .export-links button { padding: 5px 7px; }
 dialog {
   padding: 20px;
   width: min(540px, 94vw);
@@ -510,6 +513,9 @@ dialog [role=status] { margin-right: auto; color: #19715c; }
 #comment-list h3 { margin: 14px 0 8px; font-size: 12px; color: var(--amber); }
 #comment-list article > span { font: 12px/1.5 monospace; color: var(--amber); }
 #comment-list .locations { display: flex; flex-direction: column; gap: 4px; }
+#comment-list .locations a { align-self: flex-start; max-width: 100%; }
+#comment-list .locations a span { white-space: nowrap; }
+#unlink-lines:enabled:hover { color: var(--rose); background: var(--red-bg); }
 #comments #comment-list .star, #comparison-actions .star {
   align-self: start;
   justify-content: center;
@@ -522,6 +528,10 @@ dialog [role=status] { margin-right: auto; color: #19715c; }
 #comparison:not(.can-link) .pin-here { display: none; }
 #comparison .pin-here { color: var(--violet); padding: 2px 5px; }
 #comments #comment-list .link-lines, #comparison .link-lines { color: var(--violet); background: var(--hover); }
+#comment-list article:has(.link-lines[aria-pressed=true]) { border-color: var(--violet); }
+#comments #comment-list .link-lines[aria-pressed=true], #comparison .link-lines[aria-pressed=true] {
+  color: var(--paper); background: var(--violet);
+}
 #comparison-actions { display: flex; gap: 8px; align-items: center; }
 #comparison-actions .star { align-self: center; padding: 2px 5px; }
 #link-bar {
@@ -530,7 +540,10 @@ dialog [role=status] { margin-right: auto; color: #19715c; }
 }
 #link-bar button { padding: 5px 8px; font-size: 12px; }
 #link-bar #inspect-pin { text-align: left; justify-content: start; flex: 1 1 160px; min-width: 0; gap: 8px; }
-#inspect-pin b { color: var(--amber); white-space: nowrap; }
+#inspect-pin b { color: var(--violet); white-space: nowrap; }
+#inspect-pin .important { color: var(--amber); }
+#link-bar:not([hidden]) ~ #reader .commented:not(.linked-to-pin) .number::before { opacity: .35; }
+.linked-to-pin .number::before { width: 5px; }
 #inspect-pin span { text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
 #link-range { color: var(--muted); font: 12px var(--mono); }
 #replace-dialog blockquote { margin: 10px 0; max-height: 25vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -541,7 +554,7 @@ dialog [role=status] { margin-right: auto; color: #19715c; }
   #link-bar #inspect-pin { flex-basis: 100%; }
   #link-bar button { padding: 4px; }
   #link-range { font-size: 11px; margin-right: auto; }
-  #add-link kbd { display: none; }
+  #link-bar kbd { display: none; }
 }
 
 /* Verification of comments whose lines are gone from the working tree. */
@@ -561,7 +574,7 @@ dialog [role=status] { margin-right: auto; color: #19715c; }
 #comments.reviewing #comment-list article { grid-template-columns: minmax(0, 1fr) 22px; }
 #comments.reviewing article strong { font: 600 12px/1.5 monospace; }
 #comments.reviewing footer { align-items: center; }
-#comments.reviewing footer code { margin-right: auto; color: var(--muted); font-size: 11px; }
+#comments.reviewing article strong code { display: inline-block; margin-left: 6px; color: var(--muted); font-size: 11px; font-weight: 500; }
 #comments #comment-list .compare-comment:enabled { background: var(--mint); }
 #comments #comment-list .compare-comment:enabled:hover { background: var(--hover); }
 #comparison[open] {

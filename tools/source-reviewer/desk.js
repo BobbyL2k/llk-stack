@@ -342,8 +342,8 @@ const keys = {
   'Reading': [
     ['↑ / ↓', 'Move line cursor'], ['Shift ↑ / ↓', 'Extend selection'], ['Ctrl A', 'Select visible source'],
     ['R', 'Toggle selected lines'], ['U', 'Undo last review'], ['T', 'Find tests and references'],
-    ['C', 'Add or edit comment'], ['Ctrl Enter', 'Save comment'], ['Esc', 'Clear selection or close'],
-    ['L', 'Link selection to pinned comment'],
+    ['C', 'Add or edit comment'], ['Ctrl Enter', 'Save comment'], ['Esc', 'Clear lines, then deselect comment'],
+    ['L', 'Link selection to pinned comment'], ['Shift L', 'Unlink selected lines'],
   ],
   'Workspace': [
     ['Q', 'Return to queue'], ['Ctrl Shift E', 'Files'], ['Ctrl Shift G', 'Commits'],
@@ -366,9 +366,20 @@ $('#help').onclick = () => $('#shortcuts').showModal();
 document.addEventListener('keydown', event => {
   if (event.defaultPrevented || event.isComposing || event.metaKey || event.altKey || event.ctrlKey ||
       event.target.closest('dialog, input, select, textarea, [contenteditable]') || event.target.isContentEditable) return;
+  // The reader consumes the first Escape when it has selected lines.
+  if (event.key === 'Escape' && !linkBar.hidden && !event.repeat && !(narrow.matches && aside.contains(event.target))) {
+    event.preventDefault();
+    unpinComment();
+    return;
+  }
   if (event.shiftKey && event.key === 'Enter' && !$('#finish-file').hidden && !aside.contains(event.target)) {
     event.preventDefault();
     if (!event.repeat) $('#finish-file').click();
+    return;
+  }
+  if (event.shiftKey && event.key.toLowerCase() === 'l' && !linkBar.hidden) {
+    event.preventDefault();
+    if (!event.repeat) $('#unlink-lines').click();
     return;
   }
   if (event.shiftKey && event.key !== '?') return;

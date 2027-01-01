@@ -7,7 +7,6 @@ const draft = compose.querySelector('textarea');
 const addButton = document.querySelector('#add-comment');
 const preview = document.querySelector('#export-preview');
 const output = preview.querySelector('textarea');
-const warning = document.querySelector('#historical-warning');
 let comments = [];
 let scoped = [];
 let repositoryPrefix = page.prefix;
@@ -17,8 +16,6 @@ let targetLines;
 let editing;
 let fromSidebar;
 let commentWrites = 0;
-const omitted = new Set();
-const includedOutside = new Set();
 const showImportant = document.querySelector('#show-important');
 showImportant.checked = localStorage.getItem('review.showImportant') !== 'false';
 showImportant.onchange = () => {
@@ -29,13 +26,32 @@ showImportant.onchange = () => {
 
 if (revision) {
   scope.querySelector('[value=missing]').remove();
-  warning.hidden = false;
-  warning.textContent = 'At ' + revision.slice(0, 8) + ' · Line numbers may differ from the working tree.';
+  for (const warning of document.querySelectorAll('.historical-warning')) {
+    warning.textContent = 'At ' + revision.slice(0, 8) + ' · Line numbers may differ from the working tree.';
+    warning.hidden = false;
+  }
 } else {
   scope.querySelector('[value=revision]').remove();
 }
 scope.value = params.get('scope') || sessionStorage.getItem('review.scope') || 'all';
 if (!scope.value) scope.value = 'all';
+
+// Following a comment to another file can reload the whole page. Carry only
+// explicit checkbox choices across that navigation, and only in the same scope.
+const selectionKey = 'source-reviewer.' + page.workspace + '.exportSelection';
+const selectionScope = () => [revision, scope.value, scope.value === 'file' ? current?.title : ''].join(':');
+const previousSelection = JSON.parse(sessionStorage.getItem(selectionKey));
+sessionStorage.removeItem(selectionKey);
+const restoreSelection = previousSelection?.scope === selectionScope();
+const omitted = new Set(restoreSelection ? previousSelection.omitted : []);
+const includedOutside = new Set(restoreSelection ? previousSelection.included : []);
+window.addEventListener('pagehide', () => {
+  if (guided || !(omitted.size || includedOutside.size)) return;
+  sessionStorage.setItem(selectionKey, JSON.stringify({
+    scope: selectionScope(), omitted: [...omitted], included: [...includedOutside]
+  }));
+});
+
 scope.onchange = () => {
   sessionStorage.setItem('review.scope', scope.value);
   if (params.has('scope')) {
@@ -56,6 +72,7 @@ function locationLabel(path, ranges) {
 function commentLocation(comment, prefix = '') {
   const path = prefix + comment.file;
   if (comment.ranges.length) return locationLabel(path, comment.ranges);
+  if (comment.unlinked) return path + ' · Unlinked';
   if (!comment.savedRanges?.length) return path + ' · No matching lines';
   const version = comment.savedRevision?.slice(0, 8) || 'working tree';
   return locationLabel(path, comment.savedRanges) + ' · Saved in ' + version + ' · No matching lines';
@@ -87,7 +104,7 @@ function selectedComments() {
 
 function updateSelection() {
   const count = selectedComments().length;
-  document.querySelector('#selected-count').textContent = count + ' selected';
+  document.querySelector('#selected-count').textContent = count + ' for export';
   document.querySelector('#select-all').disabled = !scoped.some(c => !c.resolved && !isSelected(c));
   document.querySelector('#select-none').disabled = !count;
   exportButton.disabled = !count || commentWrites > 0;
@@ -123,7 +140,14 @@ function groupLocations(items) {
   return [...grouped.values()];
 }
 
+function byLocation(a, b) {
+  const start = c => c.ranges[0]?.[0] ?? c.savedRanges?.[0]?.[0] ?? 0;
+  return a.file.localeCompare(b.file) || start(a) - start(b) || a.id - b.id;
+}
+
 function locationList(comment, prefix = '') {
+  if (comment.unlinked && comment.files) return comment.files.join(', ') + ' · Unlinked';
+  if (comment.files) return comment.files.map(file => prefix + file).join(', ') + ' · No matching lines';
   return (comment.locations || [comment]).map(item => commentLocation(item, prefix)).join('\n');
 }
 
@@ -147,8 +171,6 @@ function renderComments() {
     renderMissingComments();
     return;
   }
-  const start = c => c.ranges[0]?.[0] ?? c.savedRanges?.[0]?.[0] ?? 0;
-  const byLocation = (a, b) => a.file.localeCompare(b.file) || start(a) - start(b) || a.id - b.id;
   const active = groupLocations(comments.filter(inScope).sort(byLocation));
   const ids = new Set(active.map(c => c.id));
   const outside = showImportant.checked && scope.value !== 'important'
@@ -173,44 +195,37 @@ function renderComments() {
     const locations = element('span', null, 'locations');
     for (const item of comment.locations) {
       if (!item.ranges.length) locations.append(element('span', commentLocation(item)));
-      for (const range of item.ranges) {
-        const link = element('a', locationLabel(item.file, [range]));
-        link.href = fileLinks.get(item.file).href + '#L' + range[0];
-        locations.append(link);
-      }
+      for (const range of item.ranges) locations.append(commentLocationLink(item, range));
     }
-    check.setAttribute('aria-label', 'Select ' + locationList(comment));
+    check.title = 'Include in export';
+    check.setAttribute('aria-label', 'Include in export: ' + locationList(comment));
     check.onchange = () => {
       setSelected(comment, check.checked);
       updateSelection();
     };
     const text = document.createElement('div');
     text.textContent = comment.text;
-    const edit = document.createElement('button');
-    edit.className = 'edit-comment';
-    edit.textContent = 'Edit';
-    edit.dataset.id = comment.id;
-    edit.onclick = () => openEditor(comment, true);
-    const status = document.createElement('button');
-    status.textContent = comment.resolved ? 'Resolved · Reopen' : 'Resolve';
-    status.onclick = () => changeFlag(status, '/comments/status', {
-      id: comment.id, resolved: !comment.resolved, original: comment.text
-    });
-    const actions = document.createElement('footer');
-    const remove = document.createElement('button');
-    remove.textContent = 'Delete';
-    remove.className = 'delete';
-    remove.onclick = () => confirmDelete(comment);
-    if (!comment.ranges.length && missingComments.some(item => item.id === comment.id)) {
-      actions.append(compareButton(comment.id));
-    }
-    appendLinkActions(actions, comment);
-    actions.append(edit, status, remove);
-    row.append(check, locations, starButton(comment), text, actions);
+    row.append(check, locations, starButton(comment), text, commentActions(comment));
     commentList.append(row);
   }
   commentList.scrollTop = scroll;
   updateSelection();
+}
+
+function commentActions(comment) {
+  const actions = element('footer');
+  if (comment.files || (!comment.ranges.length && missingComments.some(item => item.id === comment.id))) {
+    actions.append(compareButton(comment.id));
+  }
+  appendLinkActions(actions, comment);
+  const edit = action('Edit', () => openEditor(comment, true), 'edit-comment');
+  edit.dataset.id = comment.id;
+  const reopen = comment.files ? 'Reopen' : 'Resolved · Reopen';
+  const status = action(comment.resolved ? reopen : 'Resolve', () => changeFlag(status, '/comments/status', {
+    id: comment.id, resolved: !comment.resolved, original: comment.text
+  }));
+  actions.append(edit, status, action('Delete', () => confirmDelete(comment), 'delete'));
+  return actions;
 }
 
 async function changeFlag(button, url, body) {
@@ -460,14 +475,44 @@ document.addEventListener('keydown', event => {
   }
 });
 
-exportButton.onclick = () => {
-  if (commentWrites) return;
+// The scope and checkboxes pick comments. Only the export controls decide
+// which of those comments' locations to include in the handoff.
+const exportLinksKey = 'source-reviewer.' + page.workspace + '.exportLinks';
+let exportLinks = sessionStorage.getItem(exportLinksKey) === 'all' ? 'all' : 'scope';
+const linkOptions = preview.querySelectorAll('.export-links button');
+
+for (const button of linkOptions) {
+  button.onclick = () => {
+    exportLinks = button.dataset.links;
+    sessionStorage.setItem(exportLinksKey, exportLinks);
+    renderExport();
+    output.select();
+  };
+}
+
+function renderExport() {
+  for (const button of linkOptions) {
+    button.setAttribute('aria-pressed', String(button.dataset.links === exportLinks));
+  }
   const context = revision ? 'Commit ' + revision + ' (historical line numbers)' : 'Working tree';
-  const entries = selectedComments().map(comment =>
-    locationList(comment, repositoryPrefix) + '\n' + comment.text
-  );
+  const selected = selectedComments();
+  const locations = new Map(selected.map(comment => [comment.id, []]));
+  for (const item of comments) {
+    if (exportLinks === 'all' || inScope(item)) locations.get(item.id)?.push(item);
+  }
+  const entries = selected.map(comment => {
+    const items = locations.get(comment.id).sort(byLocation);
+    const paths = items.map(item => commentLocation(item, repositoryPrefix));
+    // A manually checked outside-scope comment can have no in-scope lines.
+    return [...paths, comment.text].join('\n');
+  });
   output.value = [context, ...entries].join('\n\n');
   preview.querySelector('[role=status]').textContent = '';
+}
+
+exportButton.onclick = () => {
+  if (commentWrites) return;
+  renderExport();
   preview.showModal();
   output.select();
 };

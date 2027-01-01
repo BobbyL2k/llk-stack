@@ -176,11 +176,11 @@
         <button id="select-all">All</button>
         <button id="select-none">None</button>
       </div>
-      <div id="missing-description" hidden>These lines are gone. Compare the changes, then resolve the comment or star it to link new lines.</div>
+      <div id="missing-description" hidden>These comments have no matching lines. Compare the original code, link new lines or resolve the comment.</div>
       <div id="comment-list">Loading comments…</div>
       <footer>
-        <span id="historical-warning" hidden></span>
-        <button class="primary" id="export" disabled>Export</button>
+        <span id="historical-warning" class="historical-warning" hidden></span>
+        <button class="primary" id="export" aria-describedby="historical-warning" disabled>Export</button>
       </footer>
     </div>
   </aside>
@@ -212,8 +212,9 @@
       <button id="inspect-pin" title="Show this comment in the sidebar"><b></b><span></span></button>
       <span id="link-range"></span>
       <button id="add-link" class="primary" aria-keyshortcuts="L" title="Keep existing links and add these lines (L)">Add link <kbd>L</kbd></button>
+      <button id="unlink-lines" class="bordered" aria-keyshortcuts="Shift+L" title="Unlink the selected lines (Shift+L)" hidden>Unlink <kbd>⇧L</kbd></button>
       <button id="replace-links" class="bordered" title="Replace all current links with these lines">Replace…</button>
-      <button id="stop-linking" title="Stop linking and return to important comments">Done</button>
+      <button id="stop-linking" title="Stop linking without changing any links">Deselect</button>
     </section>
     <div id="reading" class="review-only" hidden>
       <div class="reading-top">
@@ -418,8 +419,15 @@
       <button id="confirm-delete">Delete comment</button>
     </footer>
   </dialog>
-  <dialog id="export-preview" aria-labelledby="export-title">
-    <h2 id="export-title">Export comments</h2>
+  <dialog id="export-preview" aria-labelledby="export-title" aria-describedby="export-warning">
+    <div class="dialog-heading">
+      <h2 id="export-title">Export comments</h2>
+      <div class="segments export-links" role="group" aria-label="Links to export">
+        <button data-links="scope" title="Only locations in the current scope">In-scope links</button>
+        <button data-links="all" title="Every location of the selected comments in this snapshot">All links</button>
+      </div>
+    </div>
+    <p id="export-warning" class="historical-warning" hidden></p>
     <textarea aria-label="Exported comments" rows="12" readonly></textarea>
     <footer>
       <span role="status"></span>
