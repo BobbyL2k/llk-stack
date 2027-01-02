@@ -35,6 +35,7 @@ from pygments.util import ClassNotFound
 from watchfiles import watch
 
 import decisions
+import guides
 import worklist
 
 PREVIEW_LIMIT = 1024 * 1024
@@ -65,6 +66,7 @@ ASSETS = {
     "/activity.js": ("text/javascript", (HERE / "activity.js").read_text()),
     "/planner.js": ("text/javascript", (HERE / "planner.js").read_text()),
     "/queues.js": ("text/javascript", (HERE / "queues.js").read_text()),
+    "/guides.js": ("text/javascript", (HERE / "guides.js").read_text()),
     "/desk.css": ("text/css", (HERE / "desk.css").read_text()),
 }
 
@@ -128,10 +130,11 @@ def tree(names: list[str], selected: str, prefix: str = "", revision: str = "") 
 type Key = tuple[str, str, int]  # Commit, original repository path, original line.
 
 
-# Tables are created independently on the first mark or comment. Keep these
+# Tables are created independently on first use. Keep these
 # definitions as the single source of truth for both creation and validation.
 SCHEMA = {
     **decisions.SCHEMA,
+    **guides.SCHEMA,
     "comment_links": """
         CREATE TABLE IF NOT EXISTS comment_links (
             comment_id INTEGER PRIMARY KEY REFERENCES comments(id) ON DELETE CASCADE,
@@ -1317,6 +1320,31 @@ def require_commit(head: bytes, sha: str) -> None:
         raise FileNotFoundError from error
 
 
+def reader_history(head: bytes, sha: str) -> bytes:
+    """Use HEAD normally. A shared guide can also supply a history tip.
+
+    Recheck the library on fallback so deleting a guide revokes access even
+    when the corresponding immutable Git data is still cached.
+    """
+    try:
+        require_commit(head, sha)
+        return head
+    except FileNotFoundError:
+        if len(sha) != len(head.strip()) or not re.fullmatch("[0-9a-f]+", sha):
+            raise
+    pins = {item["revision"] for item in guides.catalog(review_path(), repository_prefix())}
+    for pin in ([sha] if sha in pins else pins):
+        if len(pin) != len(sha) or not re.fullmatch("[0-9a-f]+", pin):
+            continue
+        tip = (pin + "\n").encode()
+        try:
+            require_commit(tip, sha)
+        except FileNotFoundError:
+            continue
+        return tip
+    raise FileNotFoundError
+
+
 def commit_details(head: bytes, sha: str) -> dict[str, object]:
     require_commit(head, sha)
     data = git(
@@ -1632,11 +1660,158 @@ def references(state: View, query: str, current: str) -> dict:
     return {"files": len(names), "matches": matches}
 
 
-def page(selected: str | None, state: View | None = None, panel: str = "files") -> str:
+@lru_cache(maxsize=16)
+def guide_revisions(base: str, head: bytes, separate: bool) -> list[str]:
+    """Offer descendants, or the current side of a fork after a squash or rebase."""
+    tip = head.decode().strip()
+    if separate:
+        try:
+            base = git("merge-base", base, tip).decode().strip()
+        except subprocess.CalledProcessError as error:
+            if error.returncode == 1:  # No common history.
+                return [tip]
+            raise
+        if base == tip:  # The publishing worktree is ahead of this one.
+            return [tip]
+    if base == tip:
+        return []
+    return git("rev-list", "--date-order", "--ancestry-path", f"{base}..{tip}").decode().splitlines()
+
+
+@lru_cache(maxsize=64)
+def guide_changes(before: str, after: str) -> list[worklist.Hunk]:
+    return worklist.hunks(git(
+        "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--unified=0",
+        "--inter-hunk-context=0", before, after, "--",
+    ))
+
+
+@lru_cache(maxsize=16)
+def guide_renames(root: Path, before: str, after: str) -> dict[str, str]:
+    """Compare trees directly when a squash or rebase broke the ancestry path."""
+    output = git(
+        "diff", "--relative", "--name-status", "--diff-filter=R", "--no-ext-diff",
+        "--no-textconv", "-M", "-z", before, after, "--", ".",
+    )
+    fields = iter(output.decode(errors="surrogateescape").split("\0")[:-1])
+    return {old: new for _, old, new in zip(fields, fields, fields, strict=True)}
+
+
+def guide_target(link: dict, original: Revision | None, view: Revision) -> tuple[str, dict]:
+    name, first, last = link["file"], link["first"], link["last"]
+    if original is None:
+        # The document outlives the Git objects. Never apply its line numbers
+        # to another snapshot without the original source for comparison.
+        if name not in view.names:
+            return "", {"issue": "File unavailable at HEAD."}
+        return name, {"issue": "Original unavailable. Select lines manually at HEAD."}
+    if name not in original.names:
+        return "", {"issue": "File unavailable at the original commit."}
+    if original.head != view.head:
+        name = guide_renames(Path.cwd(), original.version, view.version).get(name, name)
+        if name not in view.names:
+            return "", {"issue": "File unavailable at this commit."}
+    elif view.version != original.version:
+        # Follow history even if an unrelated file now occupies the old name.
+        name, removed = path_history(Path.cwd(), original.version, view.version, name)
+        if removed or name not in view.names:
+            return "", {"issue": "File removed or moved outside this directory."}
+    data = view_source(view, name)
+    if isinstance(data, str):
+        return name, {"issue": data}
+    if not first:
+        return name, {}
+    if original.version == view.version:
+        return name, {"focus": [first, last]}
+    prior = view_source(original, link["file"])
+    if isinstance(prior, str) or last > len(prior.origins):
+        return name, {"issue": "Original passage unavailable."}
+    before = original.blobs[link["file"]][0]
+    after = view.blobs[name][0]
+    # A revert can restore identical bytes under new blame identities.
+    changes = [] if before == after else guide_changes(before, after)
+    return name, guides.remap(first, last, prior, data, changes)
+
+
+def guide_stop(state: Snapshot, number: int, step: int, at: str) -> tuple[View, str | None, dict]:
+    """Resolve one stop against the same snapshot the regular reader displays."""
+    if schema_warning(review_path()):
+        return state, None, {"problem": "Check the review database before opening a guide."}
+    try:
+        prefix = repository_prefix()
+        guide = guides.get(review_path(), prefix, number)
+    except FileNotFoundError:
+        return state, None, {"missing": number, "problem": "This guide is no longer available in this directory."}
+    document = json.loads(guide["document"])
+    folder = document.get("prefix", "").removeprefix(prefix)
+    for link in document["links"]:
+        link["file"] = folder + link["file"]
+    if not 1 <= step <= len(document["links"]):
+        return state, None, {"problem": "This step no longer exists. Reopen the guide."}
+    base = guide["revision"]
+    head = state.head.decode().strip()
+    try:
+        original = revision_view(Path.cwd(), reader_history(state.head, base), base)
+    except FileNotFoundError:
+        original = None
+        view = revision_view(Path.cwd(), state.head, head)
+        later = [head]
+        notice = f"Git cannot find the original commit {base[:8]}. Showing files at HEAD without selecting lines."
+    else:
+        separate = original.head != state.head
+        later = guide_revisions(base, state.head, separate)
+        view = original
+        notice = "The original commit is outside this branch’s history." if separate else ""
+        if at and at != base:
+            if at in later:
+                view = revision_view(Path.cwd(), state.head, at)
+            else:
+                notice = "Requested revision unavailable. Showing the original commit."
+    name, target = guide_target(document["links"][step - 1], original, view)
+    return view, name, {
+        "id": number, "workspace": guide["workspace"], "edition": guide["edition"],
+        "title": guide["title"], "step": step,
+        "base": base, "head": head, "later": later, "notice": notice, "unavailable": original is None, **document,
+        "focus": None, "candidate": None, "near": None, "issue": "", **target,
+    }
+
+
+def guide_page(state: Snapshot, number: int, step: int, at: str = "") -> str:
+    view, name, guide = guide_stop(state, number, step, at)
+    if isinstance(view, Revision) and view.head != state.head:
+        # The graph follows the pin, so it lacks the commit titles from
+        # this worktree that the reader needs in the revision picker.
+        choices = set(guide["later"])
+        guide["subjects"] = {}
+        for record in history_records(state.head):
+            sha = record.partition(" ")[0]
+            if sha in choices:
+                guide["subjects"][sha] = record.rpartition("\0")[2]
+    return page(name, view, "guide", guide)
+
+
+def guide_passage(state: Snapshot, number: int, step: int, at: str = "", current: str = "") -> dict:
+    """Swap just the source pane when following a link in an open document."""
+    marks = review_version()
+    view, name, guide = guide_stop(state, number, step, at)
+    if not name:
+        return {"reload": True}
+    data = {k: guide[k] for k in ("edition", "focus", "candidate", "near", "issue")}
+    data.update(file=name, version=view.version, marks=marks)
+    # If the client still has this version and these marks, reuse the reader.
+    if name != current:
+        html, total, unread = source(name, view)
+        data.update(html=html, total=total, pending=unread)
+    return data
+
+
+def page(
+    selected: str | None, state: View | None = None, panel: str = "files", guide: dict | None = None
+) -> str:
     state = state or snapshot()
     names = list(state.names)
     revision = state.version if isinstance(state, Revision) else ""
-    if panel == "review":
+    if panel == "review" or (panel == "guide" and selected == ""):
         selected = ""
     elif selected is None:
         selected = "README.md" if "README.md" in names else min(names, default="")
@@ -1649,6 +1824,7 @@ def page(selected: str | None, state: View | None = None, panel: str = "files") 
             source(selected, state)
             if selected
             else ("<p>Finding changes to review…</p>" if panel == "review"
+                  else "<p>File unavailable. Choose another guide link.</p>" if guide and guide.get("issue")
                   else "<p>No tracked files here.</p>", 0, 0)
         )
     except sqlite3.Error:
@@ -1656,11 +1832,14 @@ def page(selected: str | None, state: View | None = None, panel: str = "files") 
             raise
         content, total, count = "<p>Could not read review marks.</p>", None, 0
     parent, _, leaf = selected.rpartition("/")
+    prefix = repository_prefix()
     return PAGE.substitute(
-        panel=panel if panel in {"files", "git", "comments", "review", "session"} else "files",
+        panel=panel if panel in {"files", "git", "comments", "review", "session", "guide"} else "files",
+        guide=escape(json.dumps(guide)),
+        guide_list=escape(json.dumps([] if warning else guides.catalog(review_path(), prefix))),
         workspace=workspace_id(),
-        prefix=escape(repository_prefix()),
-        head=state.head.decode().strip(),
+        prefix=escape(prefix),
+        head=(guide or {}).get("head", state.head.decode().strip()),
         version=state.version,
         marks=marks,
         schema_alert=f'<div id="schema-alert" role="alert">{escape(warning)}</div>' if warning else "",
@@ -1767,6 +1946,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path not in (
             "/review", "/decision", "/undo", "/comments", "/comments/status",
             "/comments/edit", "/comments/delete", "/comments/important", "/comments/link",
+            "/guides/delete",
         ):
             self.send_error(404)
             return
@@ -1790,11 +1970,18 @@ class Handler(BaseHTTPRequestHandler):
                 raise TypeError
             state = self.server.state
             if revision:
-                state = revision_view(Path.cwd(), state.head, revision)
+                state = revision_view(Path.cwd(), reader_history(state.head, revision), revision)
             previous = review_version()
-            if self.path in ("/decision", "/undo"):
+            if self.path in ("/decision", "/undo", "/guides/delete"):
                 if warning := schema_warning(review_path()):
                     raise decisions.Conflict(warning)
+                if self.path == "/guides/delete":
+                    if body["workspace"] != workspace_id() or not guides.remove(
+                        review_path(), repository_prefix(), body["id"], body["edition"]
+                    ):
+                        raise decisions.Conflict("This guide changed or was deleted. Refresh the library.")
+                    self.respond("application/json", json.dumps({"marks": review_version(), "previous": previous}))
+                    return
                 if self.path == "/decision":
                     action = {"id": decision(state, body)}
                 else:
@@ -1864,7 +2051,7 @@ class Handler(BaseHTTPRequestHandler):
             mime, body = ASSETS[url.path]
         elif url.path in (
             "/", "/counts", "/version", "/commit", "/comments/context",
-            "/queue", "/document", "/delta", "/references", "/activity",
+            "/queue", "/document", "/delta", "/references", "/activity", "/guides",
         ):
             try:
                 assert isinstance(self.server, ReviewServer)
@@ -1872,12 +2059,27 @@ class Handler(BaseHTTPRequestHandler):
                 query = parse_qs(url.query)
                 revision = query.get("rev", [""])[0]
                 if revision:
-                    state = revision_view(Path.cwd(), state.head, revision)
+                    state = revision_view(Path.cwd(), reader_history(state.head, revision), revision)
                 name = query.get("file", [""])[0]
                 removal = query.get("removal", [""])[0]
                 mime = "application/json"
-                if url.path == "/queue":
+                if "guide" in query and (url.path == "/guides" or
+                                         (url.path == "/" and query.get("view") == ["guide"])):
+                    number = query["guide"][0]
+                    step = query.get("step", ["1"])[0]
+                    at = query.get("at", [""])[0]
+                    if (not re.fullmatch("[1-9][0-9]{0,18}", number) or int(number) >= 2**63
+                            or not re.fullmatch("[1-9][0-9]{0,5}", step)):
+                        raise FileNotFoundError
+                    if url.path == "/guides":
+                        body = json.dumps(guide_passage(self.server.state, int(number), int(step), at, name))
+                    else:
+                        mime = "text/html"
+                        body = guide_page(self.server.state, int(number), int(step), at)
+                elif url.path == "/queue":
                     body = json.dumps(queue_data(self.server.state, query.get("lane", ["live"])[0]))
+                elif url.path == "/guides":
+                    body = json.dumps(guides.catalog(review_path(), repository_prefix()))
                 elif url.path == "/document":
                     body = json.dumps(document_data(state, name, removal))
                 elif url.path == "/delta":
@@ -1902,7 +2104,7 @@ class Handler(BaseHTTPRequestHandler):
                     )
                 elif url.path == "/commit":
                     sha = query.get("sha", [""])[0]
-                    mime, body = "application/json", json.dumps(commit_details(state.head, sha))
+                    mime, body = "application/json", json.dumps(commit_details(reader_history(state.head, sha), sha))
                 elif url.path == "/comments/context":
                     raw_id = query.get("id", [""])[0]
                     if not re.fullmatch("[0-9]{1,19}", raw_id):

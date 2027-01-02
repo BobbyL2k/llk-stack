@@ -152,6 +152,8 @@ const commentView = document.querySelector('#comments');
 const commentButton = document.querySelector('#show-comments');
 const queueView = $('#queue');
 const sessionView = $('#session');
+const guideView = $('#guide');
+const inGuide = page.panel === 'guide';
 const queueButton = $('#show-queue');
 const initialView = guided ? queueView : document.getElementById(page.panel);
 const panelPref = guided ? 'review.queueOpen' : 'review.files';
@@ -181,7 +183,8 @@ function showSidebar(view, remember = true) {
   aside.hidden = !view;
   queueView.hidden = view !== queueView;
   sessionView.hidden = view !== sessionView;
-  queueButton.setAttribute('aria-expanded', String(view === queueView || view === sessionView));
+  guideView.hidden = view !== guideView;
+  queueButton.setAttribute('aria-expanded', String(view === queueView || view === sessionView || view === guideView));
   commentView.hidden = view !== commentView;
   commentButton.setAttribute('aria-expanded', String(view === commentView));
   files.hidden = view !== files;
@@ -189,6 +192,7 @@ function showSidebar(view, remember = true) {
   browse.setAttribute('aria-expanded', String(view === files));
   gitButton.setAttribute('aria-expanded', String(view === gitView));
   if (view) updateDivider();
+  if (view === guideView) guideView.dispatchEvent(new Event('guideshow'));
   if (remember && !narrow.matches) {
     savedView = view;
     localStorage.setItem(panelPref, !!view);
@@ -310,7 +314,7 @@ const fileLinks = new Map(links.map(link => [link.title, link]));
 const changeLabels = {A: 'Added', M: 'Modified', D: 'Deleted', R: 'Renamed', C: 'Copied', T: 'Type changed'};
 
 restoreSidebar();
-if (narrow.matches && !guided && params.has('view') && !params.has('queue')) {
+if (narrow.matches && !guided && params.has('view') && !params.has('queue') && !(inGuide && params.has('step'))) {
   showSidebar(initialView, false);
 }
 if (params.has('sha') && !guided) inspectCommit(selectedCommit);
@@ -534,7 +538,10 @@ function moveCursor(line, extend = false, start = null) {
     if (!line.classList.contains('selected')) cursor.classList.add('selected');
   } else {
     for (const row of source.querySelectorAll('.selected')) row.classList.remove('selected');
-    for (let row = start; row && row !== line; row = row.nextElementSibling) row.classList.add('selected');
+    const forward = start && start.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING;
+    for (let row = start; row && row !== line; row = forward ? row.nextElementSibling : row.previousElementSibling) {
+      row.classList.add('selected');
+    }
   }
   cursor?.classList.remove('cursor');
   cursor = line;
@@ -696,20 +703,27 @@ function toggleReview(button) {
 }
 
 // Refresh on source edits or marks from another tab, preserving the reading position.
-const position = sessionStorage.getItem('review.position');
-if (position) {
-  sessionStorage.removeItem('review.position');
-  const [url, top, left, lineId] = JSON.parse(position);
-  if (url === location.href) {
-    if (lineId) moveCursor(document.getElementById(lineId));
-    reader.scrollTo(left, top);
+function saveReaderPosition() {
+  const saved = {url: location.href, top: reader.scrollTop, left: reader.scrollLeft, line: cursorActive ? cursor.id : null};
+  if (inGuide && tour?.id) {
+    const selected = source.querySelectorAll('.selected, .cursor');
+    const anchor = cursor === selected[0] ? selected[selected.length - 1] : selected[0];
+    saved.guide = {edition: tour.edition, revision, anchor: anchor?.id, accepted: !!(tour.candidate && tour.focus)};
   }
+  sessionStorage.setItem('review.position', JSON.stringify(saved));
+}
+const position = JSON.parse(sessionStorage.getItem('review.position'));
+sessionStorage.removeItem('review.position');
+if (position?.url === location.href && !position.guide) {
+  if (position.line) moveCursor(document.getElementById(position.line));
+  reader.scrollTo(position.left, position.top);
 }
 setInterval(async () => {
   if (document.hidden || pending || document.querySelector('dialog[open]')) return;
   const before = marks;
   try {
-    const response = await fetch('/version' + location.search);
+    const query = inGuide ? '' : location.search;
+    const response = await fetch('/version' + query);
     if (!response.ok) return;
     const state = await response.json();
     if (pending || before !== marks || document.querySelector('dialog[open]')) return;
@@ -717,21 +731,21 @@ setInterval(async () => {
       if (state.head !== page.head || (state.branch || 'Detached HEAD') !== $('.branch').textContent) {
         if (ready) remember();
         location.reload();
-      } else if (state.marks !== marks) await refreshDesk();
-      else if (state.version !== workingVersion) {
+      } else if (state.marks !== marks) {
+        await Promise.all([refreshGuideList(), refreshDesk()]);
+      } else if (state.version !== workingVersion) {
         await refreshNotes();
         workingVersion = state.version;
       }
       return;
     }
-    if (state.version !== document.body.dataset.version || state.marks !== marks) {
-      if (current && !state.exists) {
+    const changed = inGuide && revision ? state.head !== page.head : state.version !== page.version;
+    if (changed || state.marks !== marks) {
+      if (current && !state.exists && !inGuide) {
         location.replace(viewQuery ? '/' + viewQuery : '/?view=files');
         return;
       }
-      sessionStorage.setItem('review.position', JSON.stringify([
-        location.href, reader.scrollTop, reader.scrollLeft, cursorActive ? cursor.id : null
-      ]));
+      saveReaderPosition();
       location.reload();
     }
   } catch {

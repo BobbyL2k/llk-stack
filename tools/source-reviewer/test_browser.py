@@ -1,15 +1,20 @@
 # /// script
 # requires-python = ">=3.12"
-# dependencies = ["pygments>=2.19,<3", "watchfiles>=1.1,<2", "playwright>=1.50,<2"]
+# dependencies = ["pygments>=2.19,<3", "watchfiles>=1.1,<2", "playwright>=1.50,<2", "markdown-it-py>=4.2,<5"]
 # ///
 """Optional browser regression tests. Run with uv and a local Chromium."""
 
+import json
 import shutil
+import subprocess
+import sys
 import unittest
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from threading import Thread
 from unittest.mock import patch
 
+import guides
 import server
 from test_server import RepositoryTestCase
 
@@ -64,6 +69,321 @@ class BrowserTest(RepositoryTestCase):
 
     def tearDown(self):
         self.assertEqual(self.errors, [])
+
+    def publish_guide(self, markdown, cwd=None):
+        return json.loads(subprocess.check_output(
+            [sys.executable, str(server.HERE / "guide.py"), "add", "--json", "--port", str(self.site.server_port)],
+            input=markdown, text=True, timeout=20, cwd=cwd,
+        ))
+
+    def test_guide_from_removed_worktree_resumes_and_reviews_across_a_squash(self):
+        directory = Path(self.enterContext(TemporaryDirectory())) / "other"
+        self.git("worktree", "add", "-qb", "feature", str(directory))
+        (directory / self.path).write_text(self.path.read_text().replace("total = 3", "total = 42"))
+        self.git("-C", str(directory), "add", "--", str(self.path))
+        self.git("-C", str(directory), "commit", "-qm", "[AI] change return value")
+        item = self.publish_guide(
+            "# Other worktree\n\n[Test](src/test_rate.py#L1) and [value](src/demo%20%231.py#L3)",
+            cwd=directory,
+        )
+        guide, = guides.catalog(server.review_path(), "")
+        self.assertNotEqual(guide["workspace"], server.workspace_id())
+        bookmark = "source-reviewer." + guide["workspace"] + ".guide." + str(item["id"])
+        self.page.evaluate("key => localStorage.setItem(key, JSON.stringify({step: 2, edition: 1, top: 0}))", bookmark)
+        self.git("merge", "--squash", "-q", "feature")
+        self.git("commit", "-qm", "[AI] squash feature")
+        self.git("worktree", "remove", str(directory))
+        self.git("branch", "-D", "feature")
+        self.site.state = server.snapshot()
+        tip = self.site.state.head.decode().strip()
+        self.page.goto(self.url + "/?view=guide")
+        expect(self.find(".guide-card")).to_contain_text("Resume 2 / 2")
+        self.find(".guide-card").click()
+        expect(self.find("#guide-at")).to_have_value(item["revision"])
+        expect(self.find("#guide-notice")).to_contain_text("outside")
+        expect(self.find(f'#guide-at option[value="{tip}"]')).to_contain_text("squash feature")
+        expect(self.find("#L3.cursor.ai")).to_contain_text("total = 42")
+        expect(self.find("nav")).to_have_attribute("aria-busy", "false")
+        self.key("r")
+        expect(self.find("#guide-status")).to_have_text("All AI lines reviewed")
+        self.key("c")
+        self.find("#compose textarea").fill("Check the original value")
+        self.key("Control+Enter")
+        expect(self.find("#comment-list")).to_contain_text("Check the original value")
+        self.key("q")
+        self.find("#guide-at").select_option(tip)
+        expect(self.find("#guide-status")).to_contain_text("new origin")
+        expect(self.find("#L3.ai.guide-change")).to_be_visible()
+        self.key("g")
+        self.key("r")
+        expect(self.find("#guide-status")).to_contain_text("All AI lines reviewed")
+        self.assertEqual(len(server.read_marks(server.review_path())), 2)
+        self.find("#guide-original").click()
+        expect(self.find("#guide-at")).to_have_value(item["revision"])
+        self.key("[")
+        expect(self.find("#guide-location")).to_have_text("src/test_rate.py:1")
+        self.find("#delete-current-guide").click()
+        expect(self.find("#delete-guide p")).to_contain_text("all linked worktrees")
+        self.find("#confirm-delete-guide").click()
+        expect(self.find("#guide-library")).to_contain_text("Your first guide")
+        self.assertIsNone(self.page.evaluate("key => localStorage.getItem(key)", bookmark))
+        self.assertFalse(directory.exists())
+
+    def test_missing_original_keeps_the_guide_readable_without_using_stale_lines(self):
+        item = self.publish_guide(
+            "# Surviving text\n\nCheck [rate](src/demo%20%231.py#L3) then [test](src/test_rate.py#L1)."
+        )
+        # Simulate a guide whose original commit has been pruned by Git.
+        path = server.review_path()
+        guide = guides.get(path, "", item["id"])
+        missing = "a" * len(item["revision"])
+        number = guides.publish(path, guide["workspace"], guide["title"], missing,
+                                guide["markdown"], json.loads(guide["document"]))
+        self.page.goto(f"{self.url}/?view=guide&guide={number}")
+        expect(self.find("#guide-document")).to_contain_text("Surviving text")
+        expect(self.find("#guide-notice")).to_contain_text(missing[:8])
+        expect(self.find("#guide-original")).to_be_hidden()
+        expect(self.find("#guide-at")).to_be_disabled()
+        expect(self.find("#guide-at")).to_have_value(item["revision"])
+        expect(self.find("#guide-location")).to_have_text(str(self.path))
+        expect(self.find("#guide-location")).to_be_disabled()
+        expect(self.find("#L3.ai")).to_be_visible()
+        self.key("g")
+        expect(self.find(".source :is(.selected, .cursor, .guide-change)")).to_have_count(0)
+        self.key("]")
+        expect(self.find("#guide-location")).to_have_text(str(self.test_file))
+        expect(self.find("#L1.ai")).to_be_visible()
+        expect(self.find(".source :is(.selected, .cursor, .guide-change)")).to_have_count(0)
+        self.assertEqual(server.read_marks(path), set())
+        self.assertEqual(guides.get(path, "", number)["revision"], missing)
+
+    def test_delete_guide_from_library_or_reader_keeps_review_data(self):
+        first = self.publish_guide("# Same title\n\n[Function](src/demo%20%231.py#L2-L4)")
+        second = self.publish_guide("# Same title\n\n[Test](src/test_rate.py#L1)")
+        self.page.goto(first["url"])
+        self.key("r")
+        expect(self.find("#guide-status")).to_have_text("All AI lines reviewed")
+        self.key("c")
+        self.find("#compose textarea").fill("Please keep this note.")
+        self.key("Control+Enter")
+        expect(self.find("#comment-list")).to_contain_text("Please keep this note.")
+        self.key("q")
+        self.find("#all-guides").click()
+        expect(self.find(".guide-entry")).to_have_count(2)
+        remove = self.page.get_by_role("button", name="Delete guide #1")
+        remove.click()
+        expect(self.find("#delete-guide-name")).to_have_text(first["title"])
+        expect(self.find("#delete-guide-details")).to_contain_text(first["revision"][:8])
+        expect(self.find("#delete-guide [data-close]")).to_be_focused()
+        self.key("Escape")
+        expect(remove).to_be_focused()
+        expect(self.find(".guide-card")).to_have_count(2)
+        remove.click()
+        self.find("#confirm-delete-guide").click()
+        expect(self.find(".guide-card")).to_have_count(1)
+        expect(self.find(".guide-card")).to_contain_text("#2")
+        expect(self.find(".guide-card")).to_be_focused()
+        expect(self.find("option[value=guide-1]")).to_have_count(0)
+        self.assertIsNone(self.page.evaluate("localStorage.getItem(guideKey + 1)"))
+        self.page.goto(first["url"])
+        expect(self.find("#guide-library")).to_contain_text("no longer available")
+        self.find(".guide-card").click()
+        expect(self.find("#guide-location")).to_have_text("src/test_rate.py:1")
+        self.assertEqual(self.page.url, second["url"])
+        self.page.set_viewport_size({"width": 375, "height": 640})
+        self.find("#show-queue").click()
+        self.find("#delete-current-guide").click()
+        self.find("#delete-guide [data-close]").click()
+        expect(self.find("#guide-position")).to_have_text("1 of 1")
+        self.find("#delete-current-guide").click()
+        self.find("#confirm-delete-guide").click()
+        expect(self.find("#guide-library")).to_contain_text("Your first guide")
+        self.assertIsNone(self.page.evaluate("localStorage.getItem(guideKey + 2)"))
+        self.assertIsNone(self.page.evaluate("sessionStorage.getItem(activeGuideKey)"))
+        path = server.review_path()
+        self.assertEqual(guides.catalog(path, server.repository_prefix()), [])
+        self.assertEqual(len(server.read_marks(path)), 3)
+        self.key("Control+Shift+y")
+        expect(self.find("#comment-list")).to_contain_text("Please keep this note.")
+
+    def test_guide_delete_rejects_stale_invalid_and_cross_origin_requests(self):
+        item = self.publish_guide("# Retain me\n\n[Test](src/test_rate.py#L1)")
+        endpoint = self.url + "/guides/delete"
+        request = self.page.request
+        target = {"workspace": server.workspace_id(), "id": item["id"], "edition": 1}
+        self.assertEqual(request.post(endpoint, data=target).status, 403)
+        self.assertEqual(request.post(endpoint, data=target, headers={"Origin": "https://example.org"}).status, 403)
+        for changes, status in (({"edition": 2}, 409), ({"workspace": "other"}, 409),
+                                ({"id": "1"}, 400), ({"edition": None}, 400), ({"id": False}, 400)):
+            response = request.post(endpoint, headers={"Origin": self.url}, data=target | changes)
+            self.assertEqual(response.status, status)
+        self.page.goto(item["url"])
+        self.find("#delete-current-guide").click()
+        # Another tab removes this guide between opening and confirming.
+        self.assertTrue(request.post(endpoint, headers={"Origin": self.url}, data=target).ok)
+        self.publish_guide("# Retain me\n\n[Test](src/test_rate.py#L1)")
+        self.find("#confirm-delete-guide").click()
+        expect(self.find("#delete-guide [role=alert]")).to_contain_text("changed or was deleted")
+        expect(self.find("#delete-guide [data-close]")).to_be_focused()
+        # Chromium logs the expected conflict response as a resource error.
+        if self.errors and "409 (Conflict)" in self.errors[0]:
+            self.errors.pop(0)
+        self.assertEqual([g["id"] for g in guides.catalog(server.review_path(), server.repository_prefix())], [2])
+        self.key("Escape")
+        expect(self.find("#guide-library")).to_contain_text("no longer available")
+        expect(self.find(".guide-card")).to_contain_text("#2")
+        self.assertIsNone(self.page.evaluate("localStorage.getItem(guideKey + 1)"))
+
+    def test_reading_guide_uses_regular_review_and_comments_and_resumes_after_browsing(self):
+        guide = self.publish_guide("""# Follow the rate
+
+Read [the function](src/demo%20%231.py#L1-L4) and [the test](src/test_rate.py#L1).
+Revisit [the comment](src/demo%20%231.py#L1) for context. <script>noHTML()</script>
+""")
+        # A running reviewer picks up an agent's new guide without a restart.
+        expect(self.find("#auto-selector option[value=guide-1]")).to_have_count(1)
+        self.find("#queue .browse-guides").click()
+        self.find(".guide-card").click()
+        expect(self.find("body")).to_have_attribute("data-revision", guide["revision"])
+        expect(self.find("#guide-document script")).to_have_count(0)
+        expect(self.find("#guide-document")).to_contain_text("<script>noHTML()")
+        expect(self.find(".source .selected")).to_have_count(3)
+        expect(self.find("#L4.cursor")).to_be_visible()
+        expect(self.find("#guide-status")).to_have_text("3 unreviewed AI lines")
+        self.assertEqual(server.read_marks(server.review_path()), set())
+        self.key("r")
+        expect(self.find("#guide-status")).to_have_text("All AI lines reviewed")
+        self.key("u")
+        expect(self.find("#guide-status")).to_have_text("3 unreviewed AI lines")
+        self.key("r")
+        expect(self.find(".source .read")).to_have_count(3)
+        self.key("]")
+        expect(self.find("#guide-location")).to_have_text("src/test_rate.py:1")
+        self.key("c")
+        self.find("#compose textarea").fill("Does this cover the contract?")
+        self.key("Control+Enter")
+        expect(self.find("#compose")).to_be_hidden()
+        self.key("Control+Shift+y")
+        expect(self.find("#comment-list")).to_contain_text("Does this cover the contract?")
+        self.key("q")
+        self.find("#guide-document [data-step='3']").click()
+        expect(self.find("#guide-status")).to_contain_text("No AI lines")
+        self.key("r")
+        self.page.go_back()
+        expect(self.find("#guide-location")).to_have_text("src/test_rate.py:1")
+        self.key("Control+Shift+e")
+        self.find('nav a[title="src/demo #1.py"]').click()
+        expect(self.find(".path strong")).to_have_text("demo #1.py")
+        self.key("q")
+        expect(self.find("#guide-position")).to_have_text("2 of 3")
+        self.key("[")
+        expect(self.find("#guide-status")).to_have_text("All AI lines reviewed")
+        self.assertEqual(len(server.read_marks(server.review_path())), 3)
+        self.find("#guide-selector").select_option("auto")
+        expect(self.find("body")).to_have_attribute("data-panel", "review")
+
+    def test_reading_guide_remaps_and_protects_changed_and_missing_code(self):
+        guide = self.publish_guide("""# Recheck the function
+
+Read [the function](src/demo%20%231.py#L2-L4) and [the test](src/test_rate.py#L1).
+""")
+        self.path.write_text("# New header\n" + self.path.read_text())
+        self.commit("add header")
+        shifted = server.git("rev-parse", "HEAD").decode().strip()
+        self.path.write_text(self.path.read_text().replace("total = 3", "total = 4"))
+        self.commit("[AI] new rate")
+        self.site.state = server.snapshot()
+        latest = self.site.state.head.decode().strip()
+        self.page.goto(guide["url"])
+        self.find("#guide-at").select_option(shifted)
+        expect(self.find("#guide-location")).to_have_text("src/demo #1.py:3-5")
+        expect(self.find("#L5.cursor")).to_be_visible()
+        self.find("#guide-at").select_option(latest)
+        expect(self.find("#guide-status")).to_contain_text("Passage changed")
+        expect(self.find(".source .guide-change")).to_have_count(3)
+        expect(self.find(".source :is(.selected,.cursor)")).to_have_count(0)
+        self.key("q")
+        expect(self.find("#guide-caution")).to_contain_text("Passage changed")
+        self.find("#guide-caution").click()
+        expect(self.find("#guide-caution")).to_be_hidden()
+        self.assertEqual(server.read_marks(server.review_path()), set())
+        self.key("c")
+        expect(self.find("#compose")).to_be_hidden()
+        expect(self.find("#feedback")).to_contain_text("Select the lines")
+        self.key("g")
+        expect(self.find("#L5.cursor")).to_be_visible()
+        self.assertEqual(server.read_marks(server.review_path()), set())
+        self.key("r")
+        expect(self.find("#guide-status")).to_contain_text("All AI lines reviewed")
+        self.key("]")
+        expect(self.find("#guide-location")).to_have_text("src/test_rate.py:1")
+        self.find("#all-guides").click()
+        self.find(".guide-card").click()
+        expect(self.find("#guide-at")).to_have_value(latest)
+        expect(self.find("#guide-position")).to_have_text("2 of 2")
+        self.key("[")
+        expect(self.find("#guide-status")).to_contain_text("Passage changed")
+        self.find("#guide-original").click()
+        expect(self.find("#guide-status")).to_have_text("1 unreviewed AI line")
+        expect(self.find("#L3.ai")).to_contain_text("total = 3")
+        self.path.unlink()
+        self.commit("delete implementation")
+        self.site.state = server.snapshot()
+        self.page.reload()
+        self.find("#guide-at").select_option(self.site.state.head.decode().strip())
+        expect(self.find("#guide-status")).to_contain_text("File removed")
+        expect(self.find("#guide-location")).to_be_disabled()
+        self.key("]")
+        expect(self.find("#guide-location")).to_have_text("src/test_rate.py:1")
+        expect(self.find("#L1.cursor")).to_be_visible()
+        expect(self.find("#add-comment")).to_be_enabled()
+        self.assertFalse(self.path.exists())
+
+    def test_long_guide_keeps_document_and_reader_positions_in_a_narrow_window(self):
+        self.path.write_text("".join(f"value = {i}\n" for i in range(1, 501)))
+        self.commit("[AI] add many lines")
+        self.site.state = server.snapshot()
+        guide = self.publish_guide("# Many stages\n\n" + "\n\n".join(
+            f"## Stage {i}\n\nGo to [value {i}](src/demo%20%231.py#L{i*20}-L{i*20+3}). "
+            "Check this with the surrounding code before continuing." for i in range(1, 21)
+        ))
+        self.page.goto(guide["url"])
+        self.find("#guide-document a[data-step='12']").click()
+        expect(self.find("#L240.selected")).to_be_in_viewport()
+        doc = self.find("#guide-document")
+        top = doc.evaluate("node => node.scrollTop")
+        self.assertGreater(top, 0)
+        self.page.reload()
+        expect(self.find("#L243.cursor")).to_be_in_viewport()
+        self.assertEqual(doc.evaluate("node => node.scrollTop"), top)
+        self.find("#L245 code").click()
+        self.key("Shift+ArrowUp")
+        self.key("Shift+ArrowUp")
+        expect(self.find("#L245.selected")).to_be_visible()
+        # A separate agent publishes a guide while the reader has refined the
+        # selection. The refresh must keep the user's anchor and active end.
+        self.publish_guide("# Additional context\n\n[Another file](src/test_rate.py)")
+        expect(self.find("#guide-selector option[value=guide-2]")).to_have_count(1)
+        expect(self.find("#L243.cursor")).to_be_in_viewport()
+        expect(self.find("#L245.selected")).to_be_visible()
+        self.key("Shift+ArrowDown")
+        expect(self.find("#L244.cursor")).to_be_visible()
+        expect(self.find(".source .selected")).to_have_count(1)
+        self.page.set_viewport_size({"width": 375, "height": 640})
+        self.find("#show-queue").click()
+        self.find("#next-link").click()
+        expect(self.find("#L263.cursor")).to_be_in_viewport()
+        expect(doc).to_be_hidden()
+        self.key("]")
+        expect(self.find("#L283.cursor")).to_be_in_viewport()
+        self.key("q")
+        expect(self.find("#guide-document [data-step='14']")).to_be_in_viewport()
+        self.find("#all-guides").click()
+        self.find(".guide-card").filter(has_text="Many stages").click()
+        expect(self.find("#L283.cursor")).to_be_in_viewport()
+        self.key("q")
+        expect(self.find("#guide-document [data-step='14']")).to_be_in_viewport()
+        self.assertEqual(server.read_marks(server.review_path()), set())
 
     def test_theme_is_applied_before_deferred_scripts_on_tab_switch(self):
         # Hold the first deferred script so we can inspect the initial render

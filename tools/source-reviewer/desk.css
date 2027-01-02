@@ -238,6 +238,83 @@ dialog .dialog-heading .icon { padding: 5px; margin: -4px; }
 #session footer { display: flex; flex-wrap: wrap; justify-content: space-between; padding: 10px; border-top: 1px solid var(--border); }
 #session footer button { font-size: 12px; padding: 5px; }
 #delete-queue:enabled { color: var(--rose); }
+
+/* Reading guides share the queue picker and the full-file reader. */
+.browse-guides small { margin-left: auto; font-variant-numeric: tabular-nums; }
+#session .browse-guides { justify-content: start; margin: 4px 10px; padding: 7px; font-size: 12px; }
+#session .browse-guides svg { width: 15px; }
+#guide { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+#guide .queue-top { padding: 15px 15px 12px; }
+#guide h2 { display: flex; align-items: center; gap: 7px; font-size: 16px; }
+#guide .queue-top svg { color: var(--accent); }
+#all-guides, #guide-original { font-size: 12px; font-weight: 600; color: var(--blue); }
+#all-guides:hover, #guide-original:hover { text-decoration: underline; }
+#guide-revision { display: flex; align-items: center; gap: 6px; margin-top: 7px; color: var(--muted); font-size: 12px; }
+#guide-at { min-width: 0; flex: 1; font: inherit; color: var(--secondary); background: var(--rail); border: 0; padding: 3px; text-overflow: ellipsis; }
+#guide-at:enabled { color: var(--blue); cursor: pointer; }
+#guide-at:disabled { appearance: none; opacity: 1; }
+#guide-notice { margin-top: 6px; font-size: 12px; }
+body:has(#guide:not([hidden])) #guide-caution { display: none; }
+#guide-caution { font-size: 12px; color: var(--blue); background: var(--warm-hover); padding: 6px 12px; }
+#guide-caution span { margin-right: auto; color: var(--amber); text-align: left; flex: 1; }
+.line.guide-change:not(.selected, .cursor) { --row: var(--warm-hover); }
+.line.guide-change:not(.selected, .cursor) .number { box-shadow: inset -3px 0 var(--gold); }
+#guide-library, #guide-document {
+  flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; overflow-wrap: anywhere;
+}
+#guide-library { padding: 14px; line-height: 1.6; }
+#guide-library p { margin: 10px 0; font-size: 13px; }
+#guide-library code { color: var(--blue); font-size: 12px; }
+.guide-entry { display: flex; align-items: start; margin-bottom: 9px; background: var(--paper); border: 1px solid var(--border); border-radius: 8px; }
+.guide-entry:has(.guide-card:hover) { border-color: var(--accent); }
+.guide-card { flex: 1; min-width: 0; padding: 12px 4px 12px 12px; }
+#guide .delete-guide { flex: none; padding: 6px; }
+#guide .delete-guide svg { width: 16px; color: var(--muted); }
+#guide .delete-guide:is(:hover, :focus-visible) { background: var(--red-bg); }
+#guide .delete-guide:is(:hover, :focus-visible) svg { color: var(--rose); }
+.guide-entry .delete-guide { margin: 6px 5px 0 0; }
+#delete-guide-name { display: block; overflow-wrap: anywhere; }
+#delete-guide-details { display: block; margin: 5px 0 12px; font-size: 12px; }
+#delete-guide p { margin: 10px 0; font-size: 13px; color: var(--muted); }
+#delete-guide [role=alert]:not(:empty) { margin-bottom: 12px; }
+#confirm-delete-guide { background: #a33942; color: white; padding: 7px 12px; }
+#confirm-delete-guide:enabled:hover { background: #902424; }
+.guide-card strong { display: block; font-weight: 640; line-height: 1.4; }
+.guide-card small { display: block; color: var(--muted); margin-top: 5px; font-size: 12px; }
+.guide-card progress { height: 4px; margin: 10px 0 0; }
+#guide-document { padding: 18px 17px 36px; scroll-padding-block: 28px; line-height: 1.65; font-size: 14px; background: var(--paper); }
+#guide-document:focus-visible { outline-offset: -2px; }
+#guide-document :is(h1, h2, h3, h4, h5, h6) { line-height: 1.35; margin: 1.4em 0 .45em; font-weight: 660; }
+#guide-document h1 { font-size: 20px; }
+#guide-document h2 { display: block; border-top: 1px solid var(--edge); padding-top: 16px; }
+#guide-document > :first-child { margin-top: 0; border-top: 0; padding-top: 0; }
+#guide-document p { margin: 0 0 1em; color: var(--secondary); }
+#guide-document :is(ul, ol) { padding-left: 1.4em; margin-block: .5em 1em; }
+#guide-document li { margin-block: .42em; }
+#guide-document strong { color: var(--ink); }
+#guide-document code, #guide-document pre { font-size: .88em; background: var(--hover); border-radius: 4px; }
+#guide-document code { padding: .08em .2em; }
+#guide-document pre { padding: 10px; overflow: auto; line-height: 1.5; }
+#guide-document blockquote { border-left: 3px solid var(--mint-border); padding-left: 12px; margin: 12px 0; }
+#guide-document hr { border: 0; border-top: 1px solid var(--border); margin-block: 20px; }
+#guide-document a { font-weight: 600; color: var(--blue); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--mint-border); }
+#guide-document a::before {
+  content: attr(data-step); display: inline-block; text-align: center; font: 600 10px/16px var(--mono);
+  vertical-align: 1px; min-width: 16px; padding: 0 3px; margin-right: 4px; border-radius: 5px; background: var(--mint);
+}
+#guide-document a:is(:hover, [aria-current]) { background: var(--mint); color: var(--strong); text-decoration-color: var(--accent); }
+#guide-document a[aria-current]::before { color: var(--paper); background: var(--accent); }
+#guide-document a :is(strong, code) { background: transparent; color: inherit; }
+#guide footer { border-top: 1px solid var(--border); padding: 12px 15px; font-size: 12px; color: var(--muted); }
+#guide footer progress { height: 4px; margin: -13px 0 12px; }
+#guide-location { display: block; text-align: left; padding: 0; max-width: 100%; font: 600 12px/1.45 var(--mono); color: var(--blue); overflow-wrap: anywhere; }
+#guide-location:enabled:hover { background: transparent; text-decoration: underline; }
+#guide-location:disabled { color: var(--secondary); opacity: 1; }
+#guide-status { margin: 3px 0 10px; }
+#guide .guide-warning { color: var(--amber); }
+#guide-position { font-variant-numeric: tabular-nums; }
+#guide footer .row button { padding: 5px 8px; font-size: 12px; gap: 4px; }
+#guide footer svg { width: 14px; }
 .queue-empty { flex: 1; text-align: center; padding: 30px 22px; overflow: auto; }
 .queue-empty > svg { width: 28px; height: 28px; color: var(--accent); }
 .queue-empty p, #linked-dialog p, #queue-editor p { color: var(--muted); font-size: 13px; line-height: 1.6; margin: 7px 0 16px; overflow-wrap: anywhere; }

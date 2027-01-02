@@ -17,12 +17,15 @@
   <script defer src="/reading.js"></script>
   <script defer src="/activity.js"></script>
   <script defer src="/planner.js"></script>
+  <script defer src="/guides.js"></script>
   <script defer src="/queues.js"></script>
 </head>
 <body data-panel="$panel" data-workspace="$workspace" data-prefix="$prefix" data-head="$head" data-revision="$revision" data-version="$version" data-marks="$marks">
   <svg class="symbols" aria-hidden="true">
     <symbol id="folder" viewBox="0 0 24 24"><path d="M3 6a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
     <symbol id="file" viewBox="0 0 24 24"><path d="M14 3H5v18h14V8zM14 3v6h5M9 13h6m-6 4h4"/></symbol>
+    <symbol id="book" viewBox="0 0 24 24"><path d="M12 6c-3-2-6-2-10-1v14c4-1 7-1 10 1 3-2 6-2 10-1V5c-4-1-7-1-10 1Zm0 0v14"/></symbol>
+    <symbol id="trash" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/></symbol>
     <symbol id="branch-icon" viewBox="0 0 24 24"><circle cx="6" cy="5" r="2.5"/><circle cx="6" cy="19" r="2.5"/><circle cx="18" cy="5" r="2.5"/><path d="M6 8v8m0-1c0-6 12 0 12-7"/></symbol>
     <symbol id="up" viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></symbol>
     <symbol id="tick" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
@@ -82,6 +85,7 @@
       </div>
       <div id="itinerary" aria-label="Sections in this batch"></div>
       <div class="queue-foot">
+        <button class="browse-guides"><svg><use href="#book"/></svg>Reading guides<small></small><svg><use href="#forward"/></svg></button>
         <button id="previous-plan" hidden><svg><use href="#back"/></svg><span></span></button>
         <button id="unavailable" hidden></button>
         <button id="saved-later" hidden></button>
@@ -107,10 +111,41 @@
         <p>In Files, press <kbd>A</kbd> on an open file or use <b>+</b> in the tree. Start reading when your list is ready.</p>
         <button class="bordered" id="find-files">Browse files</button>
       </div>
+      <button class="browse-guides"><svg><use href="#book"/></svg>Reading guides<small></small><svg><use href="#forward"/></svg></button>
       <footer>
         <button id="rename-queue">Rename</button>
         <button id="clear-queue">Clear queue</button>
         <button id="delete-queue">Delete</button>
+      </footer>
+    </div>
+    <div id="guide" data-catalog="$guide_list" data-document="$guide" hidden>
+      <div class="queue-top">
+        <div class="row">
+          <h2><svg><use href="#book"/></svg>Reading guides</h2>
+          <a id="all-guides" href="/?view=guide" hidden>All guides</a>
+        </div>
+        <div class="queue-switch">
+          <select id="guide-selector" aria-label="Switch review queue"></select>
+          <button id="delete-current-guide" class="delete-guide" title="Delete guide" aria-label="Delete guide" hidden><svg><use href="#trash"/></svg></button>
+        </div>
+        <div id="guide-revision" hidden>
+          <label for="guide-at">Read at</label>
+          <select id="guide-at"></select>
+          <a id="guide-original" hidden>Original</a>
+        </div>
+        <div id="guide-notice" class="guide-warning" role="status" hidden></div>
+      </div>
+      <div id="guide-library" hidden></div>
+      <article id="guide-document" aria-label="Reading guide" tabindex="0" hidden></article>
+      <footer hidden>
+        <progress id="guide-progress" aria-label="Position in guide"></progress>
+        <button id="guide-location" title="Select this passage again (G)" aria-keyshortcuts="G"></button>
+        <div id="guide-status" role="status"></div>
+        <div class="row">
+          <button id="previous-link" class="bordered" title="Previous passage ([)" aria-label="Previous passage" aria-keyshortcuts="["><svg><use href="#back"/></svg>Prev</button>
+          <span id="guide-position"></span>
+          <button id="next-link" class="primary" title="Next passage (])" aria-label="Next passage" aria-keyshortcuts="]">Next<svg><use href="#forward"/></svg></button>
+        </div>
       </footer>
     </div>
     <div id="files" hidden>
@@ -237,6 +272,7 @@
       <div class="finish-symbol"><svg><use href="#tick"/></svg></div>
       <h1></h1><p></p><div class="finish-actions"></div>
     </div>
+    <button id="guide-caution" hidden><svg><use href="#book"/></svg><span></span>Open guide</button>
     <div id="reader">
       <button id="more-above" hidden class="expand"></button>
       <div class="source">$content</div>
@@ -282,6 +318,17 @@
       </div>
     </details>
   </main>
+  <dialog id="delete-guide" aria-labelledby="delete-guide-title" aria-describedby="delete-guide-name delete-guide-details">
+    <h2 id="delete-guide-title">Delete reading guide?</h2>
+    <strong id="delete-guide-name"></strong>
+    <code id="delete-guide-details"></code>
+    <p>This permanently deletes the guide from all linked worktrees. Your files, review marks and comments stay unchanged.</p>
+    <div role="alert"></div>
+    <footer>
+      <button data-close autofocus>Cancel</button>
+      <button id="confirm-delete-guide">Delete guide</button>
+    </footer>
+  </dialog>
   <dialog id="queue-editor" aria-labelledby="queue-title">
     <form>
       <h2 id="queue-title">New file queue</h2>

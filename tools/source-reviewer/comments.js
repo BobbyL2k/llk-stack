@@ -351,8 +351,11 @@ function commentSelection(explicit = false) {
 
 async function startComment() {
   if (pending) return;
-  const target = commentSelection();
-  if (!target) return;
+  const target = commentSelection(inGuide);
+  if (!target) {
+    if (inGuide) feedback('Select the lines you want to comment on.');
+    return;
+  }
   const {file, first, last} = target;
   await commentsReady;
   if (choices.open || compose.open) return;

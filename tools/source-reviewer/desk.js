@@ -6,7 +6,8 @@ const plural = (n, word) => fmt(n) + ' ' + word + (n === 1 ? '' : 's');
 const shortSha = sha => sha.slice(0, 8);
 const leaf = path => path.split('/').at(-1);
 const nodeFor = sha => document.getElementById('commit-' + sha);
-const subjectOf = sha => nodeFor(sha)?.dataset.message.replace(/^\[AI\]\s*/, '') || shortSha(sha);
+const commitSubject = (sha, fallback) => (nodeFor(sha)?.dataset.message || fallback)?.replace(/^\[AI\]\s*/, '');
+const subjectOf = sha => commitSubject(sha) || shortSha(sha);
 const dateLabel = time => new Date(time).toLocaleDateString(undefined, {month: 'short', day: 'numeric', year: 'numeric'});
 
 function element(tag, text, cls) {
@@ -183,9 +184,7 @@ $('#undo').onclick = async () => {
     if (guided) {
       await reloadAfterUndo(item);
     } else {
-      sessionStorage.setItem('review.position', JSON.stringify([
-        location.href, reader.scrollTop, reader.scrollLeft, cursorActive ? cursor.id : null
-      ]));
+      saveReaderPosition();
       location.reload();
     }
     feedback('Undid ' + plural(item.size, 'line') + ' in ' + leaf(item.file));
@@ -331,9 +330,10 @@ $('#find-form').onsubmit = async event => {
 };
 
 const keys = {
-  'File queues': [
+  'Files and guides': [
     ['A', 'Queue or remove this file'], ['Shift Enter', 'Queue first file search result'],
-    ['[ / ]', 'Previous / next queued file'], ['Shift Enter', 'Finish file without changing marks'],
+    ['[ / ]', 'Previous / next file or guide link'], ['Shift Enter', 'Finish file without changing marks'],
+    ['G', 'Select the current guide passage'],
   ],
   'Review queue': [
     ['P', 'Plan a batch'], ['J / K', 'Next / previous section'], ['E', 'Read on or review & advance'],
@@ -400,6 +400,9 @@ document.addEventListener('keydown', event => {
     Object.assign(commands, {j: '.arrows button:last-child', k: '.arrows button:first-child'});
     if (!$('#review-file').hidden) commands.a = '#review-file';
     if (!$('#file-stepper').hidden) Object.assign(commands, {'[': '#previous-file', ']': '#next-file'});
+    if (inGuide && !$('#guide footer').hidden) {
+      Object.assign(commands, {'[': '#previous-link', ']': '#next-link', g: '#guide-location'});
+    }
     if (!linkBar.hidden) commands.l = '#add-link';
   }
   if (!Object.hasOwn(commands, key)) return;

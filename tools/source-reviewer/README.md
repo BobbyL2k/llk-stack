@@ -1,8 +1,8 @@
 # Source Reviewer
 
-Review AI-authored code after it lands. Collect whole files as you explore
-the repository, or let the reviewer plan a batch of changes. Both workflows
-share review marks and comments. Reviewing a line means you have read it.
+Review AI-authored code after it lands. Follow a reading guide, collect
+whole files as you explore, or let the reviewer plan a batch of changes.
+All three share review marks and comments. Reviewing a line means you have read it.
 You can still have an open question about it.
 
 From the repository root, run
@@ -23,6 +23,108 @@ uv run ../../tools/source-reviewer/server.py
 The server needs Python 3.12 or newer. uv provides Pygments and watchfiles.
 There is no frontend build. Restart the server after changing the reviewer
 itself so it serves the new templates and scripts.
+
+## Follow a reading guide
+
+Ask an agent to use the [source-reviewer-guide skill](../../.agents/skills/source-reviewer-guide/SKILL.md)
+to walk you through a question. For example, “How does a streaming response
+reach the caller? Make me a Source Reviewer guide that includes the tests
+and shows where cancellation can happen.”
+
+Open the link the agent returns or choose **Queue → Reading guides**. The
+guide stays beside the full source file. Click any numbered link or use
+**[** and **]** to follow the explanation in order. The footer shows your
+position in the document and the number of unreviewed AI lines in the
+passage. Click the path or press **G** to select that passage again. **R**
+reviews or reopens the selection, **C** comments on it, and **U** undoes a review.
+Reading, switching passages and reaching the end never mark lines for you.
+Explore **Files**, then press **Q** to return. The library remembers your
+passage, reading position and chosen commit in this browser. Use the same
+host and port to keep that bookmark when you change worktrees.
+
+Linked worktrees share one guide library. Publish in a feature worktree,
+merge it, remove the worktree and open the same guide in your main checkout.
+The guide ID stays the same. Starting the server at the repository root
+shows every guide. Starting it in a package shows only guides published
+in that package or its subdirectories.
+
+To delete a guide, click the trash icon beside its card in **Reading guides**
+or beside the queue picker while reading it. Check the title, guide number
+and pinned commit, then choose **Delete guide**. Deletion is permanent
+across all linked worktrees. It leaves other guides, source files, marks
+and comments in place.
+
+### Read the same guide after the code changes
+
+New guides open at the commit used for publication. Use **Read at** to
+choose HEAD or an intermediate commit on the path from that commit to HEAD.
+The reviewer switches snapshots without touching your checkout. The prose
+still describes the original code. Use **Original** to compare the same step.
+
+- A passage that retains its Git origins stays selected at its new line
+  numbers. The reviewer also follows file renames that Git can identify.
+- Amber lines show a possible replacement. Check them before clicking
+  **Select** in the footer or pressing **G**. You can also select the right
+  lines yourself. Replacement lines have their own review status.
+- If a passage disappeared or a rewrite is too broad, the reader shows
+  nearby code where possible. If the file disappeared, continue to the
+  next link or view the original.
+
+A normal merge or fast-forward keeps the original commit in history.
+Before a merge, or after a squash or rebase, the original may be outside
+your current branch. In that case **Read at** offers the original, this
+worktree's HEAD and commits on the current side of the fork. You can keep
+reading at a squash commit even as new changes land.
+
+The guide records a SHA in SQLite without creating a Git ref. If Git
+eventually prunes an unreferenced commit, you can still read the guide.
+The reviewer warns you and opens matching paths at HEAD. You'll need to
+select lines yourself because it can no longer verify the original ranges.
+
+### Publish a guide
+
+Run `guide.py` from the worktree containing the code you want to explain.
+It works even when the server is stopped. Try the included
+[Undo walkthrough](examples/undo.md) from the repository root.
+
+```sh
+uv run tools/source-reviewer/guide.py add tools/source-reviewer/examples/undo.md --dry-run
+uv run tools/source-reviewer/guide.py add tools/source-reviewer/examples/undo.md
+```
+
+Write one UTF-8 Markdown document with a `#` title or supply `--title`.
+Links use paths relative to the directory where you run the CLI. The reader
+adjusts those paths when you open a package guide from the repository root.
+Each link becomes one step, including repeated visits to a file. Ranges
+are one-based and inclusive.
+
+```markdown
+# What can Undo restore?
+
+Read [the guard](tools/source-reviewer/decisions.py#L106-L108).
+Why check the workspace as well as the action ID? Follow
+[the inverse update](tools/source-reviewer/decisions.py#L114) to see
+which marks it changes.
+```
+
+A link without a range opens a whole file without selecting lines. Encode
+spaces as `%20` and a literal `#` as `%23`. Use local, previewable files.
+The CLI parses CommonMark with markdown-it-py. Code spans and fences keep
+literal examples. Raw HTML is displayed as text. Images and external links
+are unsupported. Limits are 256 KiB and 512 links per guide.
+
+The agent CLI only supports **add**. It validates every link before saving a
+new guide and printing its ID and local URL. Revisions of the same walkthrough
+get separate IDs, even if they share a title. Keep the source Markdown if you
+plan to revise the document.
+
+- Use `add --dry-run` to validate a draft and see the passage order without
+  writing to the database.
+- The pin defaults to the full SHA of HEAD. Choose a reachable commit with
+  `--rev <sha>`. Dirty files trigger a warning. Local edits never enter the
+  snapshot. Check line numbers with `git show HEAD:path/from/repository/root | nl -ba`.
+- Use `-` for stdin, `--json` for structured output and `--port` for URLs
+  pointing to a custom server port.
 
 ## Build a file queue
 
@@ -155,7 +257,8 @@ Press **?** for the shortcut guide. The main keyboard actions are
 | --- | --- |
 | **Q** | Return to the queue or toggle its sidebar |
 | **A**, **Shift+Enter** | Toggle the open file in the selected queue, or add the first file search match |
-| **[**, **]** | Previous or next file while reading a file queue |
+| **[**, **]** | Previous or next guide link or queued file |
+| **G** | Select the current guide passage or its suggested replacement |
 | **Shift+Enter** in the reader | Finish a queued file without changing review marks |
 | **L**, **Shift+L** | Link or unlink selected lines on a pinned comment |
 | **P**, **/** | Plan a batch in the queue |
@@ -289,10 +392,10 @@ Text that disappeared before being committed cannot be reconstructed.
 
 - SQLite lives at `source-reviewer.sqlite3` in the directory printed by
   `git rev-parse --path-format=absolute --git-common-dir`. Linked worktrees
-  and subtree launches share marks and comments. Separate clones are independent.
+  share marks, comments and reading guides. Separate clones are independent.
   The browser remembers the layout, current and previous batches, deferred
   targets and branch checkpoints locally for the current server origin.
-  Named file queues and bookmarks are also local to this browser, launch
+  Named file queues and their bookmarks are local to this browser, launch
   directory and branch or historical snapshot. Queue membership uses paths.
   Other tabs share the lists and can choose different active queues.
 - A live mark stores the full SHA, original repository path and line from
@@ -304,12 +407,16 @@ Text that disappeared before being committed cannot be reconstructed.
   to the latest action in the shared database when it belongs to this
   workspace. A conflicting edit or stale undo is rejected.
 - The existing `marks`, `comments` and `important_comments` tables are
-  compatible. `review_actions`, `removal_marks` and `comment_links` are created
+  compatible. `review_actions`, `removal_marks`, `comment_links` and `review_guides` are created
   on first use. The original anchors stay in `comments`. When a comment is
   linked again, `comment_links` holds its active anchors.
   The journal stores compact ranges of origins, without source contents.
+  Each guide stores the authored Markdown, parsed document, publication
+  directory relative to the repository root, commit and edition. The
+  publishing workspace ID keeps existing browser bookmarks working.
+  The reader gets linked code from Git on demand.
   On startup and when loading the reviewer, existing tables are checked
-  read-only against `SCHEMA` in `server.py` and `decisions.py`. Absent tables
+  read-only against `SCHEMA` in `server.py`, `decisions.py` and `guides.py`. Absent tables
   are normal. A mismatch produces a terminal warning and a banner. Back up
   the database before a one-time migration. There is no automatic migration.
 - The server uses `git ls-tree`, `git blame` and commit diffs for snapshots.
@@ -319,8 +426,9 @@ Text that disappeared before being committed cannot be reconstructed.
 - Only regular tracked files under the launch directory are previewed.
   Binary files, files over 1 MiB, symlinks, submodules and conflicted index
   entries have no working-tree preview. The queue covers previewable
-  committed text. Activity lists unavailable file previews. History is
-  limited to commits reachable from HEAD.
+  committed text. Activity lists unavailable file previews. The reader
+  can browse commits reachable from HEAD or from a guide's original
+  commit within the current review scope.
 - The server binds to IPv4 loopback without authentication. Other users on
   the same machine may be able to reach it. Use it on a trusted machine.
 
@@ -331,6 +439,7 @@ and databases.
 
 ```sh
 uv run --with pygments --with watchfiles tools/source-reviewer/test_server.py
+uv run tools/source-reviewer/test_guide.py
 ```
 
 For the optional end-to-end suite, install Chromium or Google Chrome on

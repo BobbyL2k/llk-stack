@@ -86,6 +86,14 @@ function openQueuedFile(file) {
 
 function openQueue() {
   chooseManual();
+  if (inGuide) {
+    const query = new URLSearchParams({view: 'session'});
+    if (revision) query.set('rev', revision);
+    if (current) query.set('prefer', current.title);
+    location.href = '/?' + query;
+    return;
+  }
+  sessionStorage.removeItem(activeGuideKey);
   if (guided) {
     const saved = bookmark();
     if (saved) return openQueuedFile(saved.file);
@@ -99,6 +107,8 @@ function openQueue() {
 
 queueButton.onclick = () => {
   if (guided) showSidebar(queueView.hidden ? queueView : null);
+  else if (inGuide) showSidebar(guideView.hidden ? guideView : null);
+  else if (activeGuide()) resumeGuide(activeGuide());
   else if (!manualMode) location.href = '/';
   else if (sessionView.hidden) openQueue();
   else showSidebar(null);
@@ -114,6 +124,15 @@ function switchQueue(event) {
   const id = event.target.value;
   const collecting = event.target.id === 'collect-queue';
   event.target.blur();
+  if (id === 'guides') {
+    location.href = '/?view=guide';
+    return;
+  }
+  const guide = guideCatalog.find(item => 'guide-' + item.id === id);
+  if (guide) {
+    resumeGuide(guide);
+    return;
+  }
   if (id === 'auto') {
     location.href = '/';
     return;
@@ -134,7 +153,9 @@ function renderSelectors() {
     for (const queue of fileQueues) {
       select.append(new Option(queue.name + ' (' + queue.files.length + ')', queue.id));
     }
-    select.value = select.id === 'auto-selector' ? 'auto' : fileQueue.id;
+    if (select.id !== 'collect-queue') guideOptions(select);
+    select.value = select.id === 'auto-selector' ? 'auto' : select.id === 'guide-selector'
+      ? (tour?.id ? 'guide-' + tour.id : 'guides') : fileQueue.id;
     select.title = select.selectedOptions[0].text;
     select.onchange = switchQueue;
   }
@@ -330,8 +351,10 @@ function renderQueues() {
   const index = paths.indexOf(current?.title);
   const queued = index >= 0;
   $('#queued-count').textContent = paths.length;
-  $('#queued-count').hidden = !manualMode;
-  queueButton.title = manualMode ? fileQueue.name + ' · ' + plural(paths.length, 'file') + ' (Q)' : 'Automated queue (Q)';
+  const guide = activeGuide();
+  $('#queued-count').hidden = inGuide || !!guide || !manualMode;
+  queueButton.title = guide ? 'Reading guide · ' + guide.title + ' (Q)' : inGuide ? 'Reading guides (Q)'
+    : manualMode ? fileQueue.name + ' · ' + plural(paths.length, 'file') + ' (Q)' : 'Automated queue (Q)';
   $('#open-file-queue span').textContent = 'View queue · ' + paths.length;
   queueFile.hidden = !!reading;
   queueFile.setAttribute('aria-pressed', String(queued));
@@ -390,7 +413,7 @@ function linkedPaths() {
   return [...found];
 }
 
-const related = guided ? [] : linkedPaths();
+let related = [];
 function renderLinkedFiles() {
   $('#linked-dialog p').textContent = 'Add files from ' + leaf(current.title) + ' to “' + fileQueue.name + '”.';
   const container = $('#related-paths');
@@ -407,18 +430,19 @@ function renderLinkedFiles() {
   }
 }
 
-if (related.length) {
-  $('#linked-files').hidden = false;
+function updateLinkedFiles() {
+  related = linkedPaths();
+  $('#linked-files').hidden = !related.length;
   $('#linked-files').textContent = 'Linked files · ' + related.length;
-  $('#linked-files').onclick = () => {
-    renderLinkedFiles();
-    $('#linked-dialog').showModal();
-  };
-  $('#queue-linked').onclick = () => {
-    queueFiles(related);
-    $('#linked-dialog').close();
-  };
 }
+$('#linked-files').onclick = () => {
+  renderLinkedFiles();
+  $('#linked-dialog').showModal();
+};
+$('#queue-linked').onclick = () => {
+  queueFiles(related);
+  $('#linked-dialog').close();
+};
 
 function refreshQueues() {
   if (queueData === localStorage.getItem(queueKey)) return;
@@ -431,6 +455,7 @@ window.addEventListener('storage', event => {
 window.addEventListener('pageshow', refreshQueues);
 document.addEventListener('reviewcounts', renderQueueCounts);
 if (!guided) {
+  updateLinkedFiles();
   addTreeButtons();
   if (readingQueuedFile()) {
     chooseManual();
